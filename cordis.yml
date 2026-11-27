@@ -1,0 +1,8 @@
+- insert:
+    - id: lylflow-worktrees
+      name: dsh-lylflow/lib/worktree-provider.js
+      config:
+        retainOnArchive: true
+    - id: lylflow
+      name: dsh-lylflow/lib/index.js
+      config: {}

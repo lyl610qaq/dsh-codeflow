@@ -1,0 +1,148 @@
+/** Paged SQLite persistence. Synchronous transactions serialize one Host's admissions. */
+import { DatabaseSync } from 'node:sqlite'
+import { mkdirSync } from 'node:fs'
+import { dirname } from 'node:path'
+import { z } from 'zod'
+import { Task } from './store.ts'
+import { LylflowError } from './error.ts'
+
+export class SqliteStore {
+  private readonly db: DatabaseSync
+  constructor(
+    path: string,
+    readonly maxRecordBytes = 1_048_576,
+    cacheKiB = 4096,
+  ) {
+    if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true })
+    this.db = new DatabaseSync(path)
+    if (!Number.isSafeInteger(cacheKiB) || cacheKiB < 1)
+      throw new LylflowError(
+        'CONFIG',
+        'SQLite cache budget must be a positive integer',
+      )
+    this.db.exec(
+      'PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA cache_size=-' +
+        cacheKiB +
+        ';',
+    )
+    const row = this.db.prepare('PRAGMA user_version').get()
+    if (Number(row?.user_version) > 1)
+      throw new LylflowError(
+        'VERSION',
+        'Database was written by a newer plugin',
+      )
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS records (collection TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY(collection,id)) STRICT;
+      CREATE TABLE IF NOT EXISTS active_imports (repo TEXT PRIMARY KEY, id TEXT NOT NULL) STRICT;
+      CREATE INDEX IF NOT EXISTS runnable_tasks ON records(json_extract(value,'$.nextAt'),id) WHERE collection='tasks' AND json_extract(value,'$.state') NOT IN ('completed','blocked','cancelled');
+      PRAGMA user_version=1;
+    `)
+  }
+  /** @returns A parsed record, fetched only by its primary key. */
+  get<T>(collection: string, id: string, schema: z.ZodType<T>): T | undefined {
+    const row = this.db
+      .prepare('SELECT value FROM records WHERE collection=? AND id=?')
+      .get(collection, id)
+    return row ? schema.parse(JSON.parse(String(row.value))) : undefined
+  }
+  put(collection: string, id: string, value: unknown): void {
+    const json = JSON.stringify(value)
+    const bytes = Buffer.byteLength(json)
+    if (bytes > this.maxRecordBytes)
+      throw new LylflowError('LIMIT', 'Record exceeds configured byte limit')
+    this.db
+      .prepare(
+        'INSERT INTO records VALUES(?,?,?,?) ON CONFLICT(collection,id) DO UPDATE SET value=excluded.value,bytes=excluded.bytes',
+      )
+      .run(collection, id, json, bytes)
+  }
+  delete(collection: string, id: string): void {
+    this.db
+      .prepare('DELETE FROM records WHERE collection=? AND id=?')
+      .run(collection, id)
+  }
+  /** @returns At most limit records whose cumulative encoded size fits the budget. */
+  page(
+    collection: string,
+    cursor: string,
+    limit: number,
+    maxBytes: number,
+  ): { id: string; value: unknown }[] {
+    if (
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      maxBytes < this.maxRecordBytes
+    )
+      throw new LylflowError('LIMIT', 'Invalid page budget')
+    const result: { id: string; value: unknown }[] = []
+    let bytes = 0
+    const rows = this.db
+      .prepare(
+        'SELECT id, value, bytes FROM records WHERE collection=? AND id>? ORDER BY id LIMIT ?',
+      )
+      .iterate(collection, cursor, limit)
+    for (const row of rows) {
+      bytes += Number(row.bytes)
+      if (bytes > maxBytes) break
+      result.push({ id: String(row.id), value: JSON.parse(String(row.value)) })
+    }
+    return result
+  }
+  /** @returns Pending task keys without loading their requirement bodies. */
+  pendingIds(limit: number, now = Date.now()): string[] {
+    return this.db
+      .prepare(
+        "SELECT id FROM records WHERE collection='tasks' AND json_extract(value,'$.state') NOT IN ('completed','blocked','cancelled') AND json_extract(value,'$.nextAt')<=? ORDER BY id LIMIT ?",
+      )
+      .all(now, limit)
+      .map((row) => String(row.id))
+  }
+  task(id: string): Task | undefined {
+    return this.get('tasks', id, Task)
+  }
+  save(task: Task, expectedRevision?: number): void {
+    this.transaction(() => {
+      const current = this.task(task.id)
+      if (
+        expectedRevision !== undefined &&
+        current?.revision !== expectedRevision
+      )
+        throw new LylflowError('STALE', 'Task revision changed')
+      this.put('tasks', task.id, Task.parse(task))
+      if (['completed', 'cancelled', 'blocked'].includes(task.state))
+        this.delete('merges', task.id)
+      if (task.state === 'completed' && task.evidence.wikiInit)
+        this.finishImport(task.target.repoId)
+    })
+  }
+  /** @returns The function result after an atomic commit. */
+  transaction<T>(fn: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const result = fn()
+      this.db.exec('COMMIT')
+      return result
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+  activeImport(repo: string): string | undefined {
+    const row = this.db
+      .prepare('SELECT id FROM active_imports WHERE repo=?')
+      .get(repo)
+    return row ? String(row.id) : undefined
+  }
+  registerImport(repo: string, id: string): string {
+    this.db
+      .prepare('INSERT OR IGNORE INTO active_imports VALUES(?,?)')
+      .run(repo, id)
+    return this.activeImport(repo)!
+  }
+  finishImport(repo: string): void {
+    this.db.prepare('DELETE FROM active_imports WHERE repo=?').run(repo)
+  }
+  close(): void {
+    this.db.close()
+  }
+}

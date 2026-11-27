@@ -1,0 +1,82 @@
+{
+  "dataRoot": "C:/Users/13211/.deepseek-harness/lylflow",
+  "wikiRoot": "C:/Users/13211/.deepseek-harness/lylflow-knowledge",
+  "repositories": [
+    {
+      "sourceId": "github-primary",
+      "projectId": "123456",
+      "repoId": "123456",
+      "repository": "owner/repository",
+      "branch": "main",
+      "localPath": "C:/path/to/repository",
+      "checks": {
+        "compile": [
+          "pnpm",
+          "run",
+          "build"
+        ],
+        "unit": [
+          "pnpm",
+          "exec",
+          "vitest",
+          "run",
+          "--passWithNoTests=false"
+        ],
+        "timeoutMs": 300000,
+        "outputBytes": 65536,
+        "graceMs": 10000
+      },
+      "documents": [
+        "README.md"
+      ]
+    }
+  ],
+  "operatorSessionIds": [
+    "replace-with-owner-only-session-id"
+  ],
+  "webhook": {
+    "path": "/lylflow/github",
+    "secretRef": "LYLFLOW_WEBHOOK_SECRET",
+    "maxBody": 262144,
+    "maxRequests": 8,
+    "maxBytes": 2097152,
+    "label": "dsh:implement"
+  },
+  "github": {
+    "credentialRef": "LYLFLOW_GITHUB_TOKEN",
+    "apiUrl": "https://api.github.com",
+    "maxBytes": 1048576,
+    "sourceIds": [
+      "github-primary"
+    ]
+  },
+  "embedding": {
+    "url": "https://api.openai.com/v1/embeddings",
+    "model": "text-embedding-3-small",
+    "credentialRef": "LYLFLOW_EMBEDDING_KEY",
+    "dimensions": 1536,
+    "maxBytes": 1048576,
+    "timeoutMs": 30000
+  },
+  "limits": {
+    "maxStages": 2,
+    "pollMs": 30000,
+    "repairLimit": 2,
+    "maxRecordBytes": 2097152,
+    "pageRows": 16,
+    "pageBytes": 4194304,
+    "contextFiles": 32,
+    "contextBytes": 32768,
+    "wikiBytes": 262144,
+    "topK": 4,
+    "sqliteCacheKiB": 4096
+  },
+  "agentPreset": "lylflow",
+  "implementationTools": [
+    "bash",
+    "read_file",
+    "write_file",
+    "edit_file"
+  ],
+  "exclusiveWiki": false
+}
