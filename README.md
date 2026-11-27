@@ -2,7 +2,7 @@
 
 Lylflow 是 DSH 的独立 Cordis Host 插件。它从签名 GitHub Issue 事件登记需求，由 DSH 子 agent 拆分和实现，编译、单测通过后创建草稿 PR，确认人工合并后将知识写入按项目划分的 Wiki 和 SQLite 向量索引。
 
-插件源码位于本目录，DSH checkout 位于相邻的 `../../dsh-multiagent/deepseek-harness`。当前开发依赖通过本地链接使用 DSH 0.2.3-alpha.2 和 Cordis 4.2.0-alpha.1。Node 需要 24.22.3 或更新版本。
+插件源码位于本目录，DSH checkout 位于相邻的 `../../dsh-multiagent/deepseek-harness`。开发依赖通过本地链接使用 DSH 0.2.3-alpha.2 和 Cordis 4.2.0-alpha.1。插件 0.1.1 同时支持桌面版 DSH 0.2.2-rc.5、Cordis 4.1.0 和其内置 Node 24.21.0。兼容范围仅包含这两个已核对的 DSH 版本。
 
 ## 构建与安装
 
@@ -97,6 +97,10 @@ pnpm dsh --profile web --no-open
 来源适配器通过 `ctx.get('lylflow').registerSource(sourceId, reader)` 获取绑定来源的 `submit` 和 `close`。来源 ID 和项目映射来自部署配置。登记来源时应以 Cordis effect 持有返回句柄，在卸载时调用 `close`。读者函数接收项目、需求 ID 和取消信号，返回最新修订。
 
 `submit` 接收 `sourceProjectId`、`externalRequirementId`、`revision`、`deliveryKey`、`title`、`body`、`sourceUrl`。持久化完成后返回 `accepted`，重复投递返回 `duplicate`，没有映射时返回 `unmapped`。过载和关闭以结构化错误报告，适配器应在持久化成功后再确认上游事件。
+
+## 桌面运行时验证
+
+版本兼容测试覆盖 DSH 0.2.2-rc.5 与 0.2.3-alpha.2。`tests/fixtures/desktop-runtime.mjs` 在桌面 Electron 的 Node 模式下，将插件所用的 DSH 模块解析到应用自带运行时，验证实际挂载、服务注册及卸载。已有 worktree 的恢复通过 Git 核对目录、分支、共用 Git 管理目录及基准提交，兼容 0.2.2-rc.5 提供的 create/restore 接口。
 
 ## 检查记录与当前限制
 

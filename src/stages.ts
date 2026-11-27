@@ -4,7 +4,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
 import '@deepseek-ai/dsh-experimental-worktree'
 import { randomUUID } from 'node:crypto'
-import { stat } from 'node:fs/promises'
+import { stat, realpath } from 'node:fs/promises'
 import type { ObjectJsonSchema } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
 import type { Config } from './config.ts'
@@ -116,13 +116,39 @@ export function createStages(
             throw error
           },
         )
-        if (exists)
-          await ctx.worktrees.enter(
-            handle.agent,
-            { name: worktree.branch },
+        if (exists) {
+          const existingGit = new Git(port, worktree.path, repo(task).checks)
+          const sourceGit = await gitFor(task)
+          const directory = await existingGit.run(
+            ['rev-parse', '--show-toplevel'],
             signal,
           )
-        else await ctx.worktrees.restore(handle.agent, worktree, signal)
+          const branch = await existingGit.run(
+            ['symbolic-ref', '--short', 'HEAD'],
+            signal,
+          )
+          const common = await existingGit.run(
+            ['rev-parse', '--path-format=absolute', '--git-common-dir'],
+            signal,
+          )
+          const expectedCommon = await sourceGit.run(
+            ['rev-parse', '--path-format=absolute', '--git-common-dir'],
+            signal,
+          )
+          if (
+            (await realpath(directory)) !== (await realpath(worktree.path)) ||
+            branch !== worktree.branch ||
+            (await realpath(common)) !== (await realpath(expectedCommon))
+          )
+            throw new LylflowError(
+              'WORKTREE_IDENTITY',
+              'Existing checkout does not match its recorded repository and branch',
+            )
+          await existingGit.run(
+            ['merge-base', '--is-ancestor', worktree.baseCommit, 'HEAD'],
+            signal,
+          )
+        } else await ctx.worktrees.restore(handle.agent, worktree, signal)
         if (
           !(await new Git(port, worktree.path, repo(task).checks).clean(signal))
         )
