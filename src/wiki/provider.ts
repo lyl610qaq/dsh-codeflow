@@ -151,7 +151,7 @@ export class Wiki {
     forceRevision = false,
     signal: AbortSignal = new AbortController().signal,
   ): Promise<
-    | { kind: 'written'; id: string; digest: string }
+    | { kind: 'written'; id: string; digest: string; generation: number }
     | { kind: 'conflict'; candidateId: string }
   > {
     const repoId = /repo-(\d+)\//.exec(id)?.[1] ?? ''
@@ -183,6 +183,7 @@ export class Wiki {
           id: z.string(),
           digest: z.string(),
           requestDigest: z.string(),
+          generation: z.number().default(0),
         }),
       )
       if (previous) {
@@ -192,7 +193,12 @@ export class Wiki {
             'Operation ID was reused with different input',
           )
         await this.refreshProject(repoId)
-        return { kind: previous.kind, id: previous.id, digest: previous.digest }
+        return {
+          kind: previous.kind,
+          id: previous.id,
+          digest: previous.digest,
+          generation: previous.generation,
+        }
       }
       if (this.store.get('wiki-pending', id, z.unknown()))
         throw new LylflowError(
@@ -258,7 +264,12 @@ export class Wiki {
         return { kind: 'conflict' as const, candidateId }
       }
       if (current?.digest === hash && !forceRevision) {
-        const result = { kind: 'written' as const, id, digest: hash }
+        const result = {
+          kind: 'written' as const,
+          id,
+          digest: hash,
+          generation: this.store.get('wiki-generations', id, z.number()) ?? 0,
+        }
         this.store.put('wiki-operations', operationKey, {
           ...result,
           requestDigest,
@@ -350,7 +361,12 @@ export class Wiki {
           excess--
         }
       }
-      return { kind: 'written' as const, id, digest: hash }
+      return {
+        kind: 'written' as const,
+        id,
+        digest: hash,
+        generation: metadata.generation,
+      }
     })
     return operation
   }
@@ -444,6 +460,25 @@ export class Wiki {
               this.store.delete('vectors:' + repo, row.id)
               this.store.delete('wiki-index', row.id)
               this.store.delete('wiki-pending', row.id)
+              if (current) {
+                const generation = pending.metadata.generation + 1
+                this.store.put('pages:' + repo, row.id, {
+                  id: row.id,
+                  title: current.title,
+                  digest: current.digest,
+                  bytes: Buffer.byteLength(current.text ?? current.body),
+                  links: [],
+                  generation,
+                })
+                this.store.put('wiki-generations', row.id, generation)
+                if (!row.id.includes('/rules/'))
+                  this.store.put('wiki-index', row.id, {
+                    repo,
+                    id: row.id,
+                    digest: current.digest,
+                    generation,
+                  })
+              } else this.store.delete('pages:' + repo, row.id)
             })
             cursor = row.id
             continue
@@ -508,6 +543,7 @@ export class Wiki {
           kind: 'written',
           id,
           digest: pending.metadata.digest,
+          generation: pending.metadata.generation,
           requestDigest: pending.requestDigest,
         })
       this.store.put(
@@ -612,12 +648,14 @@ export class Wiki {
             'WIKI_CONFLICT',
             'External-edit roots require operator filesystem deletion',
           )
-        this.store.put('wiki-deleting', id, current.digest)
-        this.store.put('wiki-trash:' + repo, id, {
-          id: current.id,
-          title: current.title,
-          digest: current.digest,
-          text: current.text ?? '# ' + current.title + '\n\n' + current.body,
+        this.store.transaction(() => {
+          this.store.put('wiki-deleting', id, current.digest)
+          this.store.put('wiki-trash:' + repo, id, {
+            id: current.id,
+            title: current.title,
+            digest: current.digest,
+            text: current.text ?? '# ' + current.title + '\n\n' + current.body,
+          })
         })
         await unlink(await this.path(id))
         this.clearPage(id)
@@ -793,7 +831,7 @@ export class Wiki {
       if (body === undefined)
         throw new LylflowError('INPUT', 'Merged text is required')
       let result:
-        | { kind: 'written'; id: string; digest: string }
+        | { kind: 'written'; id: string; digest: string; generation: number }
         | { kind: 'conflict'; candidateId: string }
       if (!this.limits.exclusive) {
         const selected = decision.kind === 'accept' ? text : decision.text!
@@ -826,6 +864,7 @@ export class Wiki {
               kind: 'written' as const,
               id: candidate.id,
               digest: current.digest,
+              generation: metadata.generation,
             }
           },
         )
@@ -848,6 +887,8 @@ export class Wiki {
         state: 'accepted',
         operationId,
         requestDigest,
+        acceptedDigest: result.digest,
+        acceptedGeneration: result.generation,
       }
       await this.refreshProject(repo)
       this.recordDecision(repo, resolved)
@@ -902,6 +943,29 @@ export class Wiki {
       if (task.state !== 'blocked') continue
       const rejected = candidate.state === 'rejected'
       const current = await this.read(candidate.id)
+      const generation = this.store.get(
+        'wiki-generations',
+        candidate.id,
+        z.number(),
+      )
+      if (
+        !rejected &&
+        (!candidate.acceptedDigest ||
+          current?.digest !== candidate.acceptedDigest ||
+          generation !== candidate.acceptedGeneration)
+      ) {
+        this.store.save(
+          {
+            ...task,
+            error:
+              'Page changed after the accepted conflict decision. Review the current page before retrying knowledge compilation.',
+            revision: task.revision + 1,
+          },
+          task.revision,
+        )
+        this.store.delete('wiki-conflict-resume', row.id)
+        return true
+      }
       if (!rejected && current) {
         const compilation = this.store.get(
           'compilations',
@@ -925,6 +989,15 @@ export class Wiki {
           evidence: {
             ...task.evidence,
             knowledgeOutcome: rejected ? 'rejected' : 'resumed',
+            ...(!rejected
+              ? {
+                  wikiResolution: {
+                    id: candidate.id,
+                    digest: candidate.acceptedDigest,
+                    generation: candidate.acceptedGeneration,
+                  },
+                }
+              : {}),
           },
         },
         task.revision,
@@ -961,4 +1034,6 @@ const Conflict = z.object({
   inputDigest: z.string().optional(),
   taskId: z.string().optional(),
   reason: z.string().optional(),
+  acceptedDigest: z.string().optional(),
+  acceptedGeneration: z.number().optional(),
 })

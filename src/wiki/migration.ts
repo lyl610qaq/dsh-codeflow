@@ -1,10 +1,21 @@
-/** Checkpointed copy-only migration from the released split-root layout. */
-import { opendir, lstat, copyFile, mkdir, stat } from 'node:fs/promises'
-import { constants, createReadStream } from 'node:fs'
+/** Copy-only migration checkpoints backup, copying and verification separately. */
+import {
+  opendir,
+  lstat,
+  mkdir,
+  stat,
+  open,
+  link,
+  unlink,
+} from 'node:fs/promises'
+import { createReadStream, createWriteStream } from 'node:fs'
+import { pipeline } from 'node:stream/promises'
+import { setImmediate } from 'node:timers/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
 import { ProjectCatalog, resolveProjectPath } from './layout.ts'
+import type { ProjectLayout } from './layout.ts'
 import type { SqliteStore } from '../sqlite-store.ts'
 import { LylflowError } from '../error.ts'
 
@@ -16,6 +27,9 @@ const Run = z.object({
   count: z.number(),
   backup: z.string().optional(),
   error: z.string().optional(),
+  phase: z.enum(['backup', 'copy', 'verify']).optional(),
+  backupCursor: z.string().default(''),
+  verifyCursor: z.string().default(''),
 })
 const Entry = z.object({
   source: z.string(),
@@ -23,11 +37,12 @@ const Entry = z.object({
   digest: z.string(),
   bytes: z.number(),
 })
-async function hash(path: string) {
-  const value = createHash('sha256')
-  for await (const chunk of createReadStream(path)) value.update(chunk)
-  return value.digest('hex')
-}
+const Verified = z.object({
+  sourceMtime: z.number(),
+  targetMtime: z.number(),
+  bytes: z.number(),
+})
+
 async function* files(root: string, prefix = ''): AsyncGenerator<string> {
   let directory
   try {
@@ -45,16 +60,93 @@ async function* files(root: string, prefix = ''): AsyncGenerator<string> {
     else if (entry.isFile()) yield relative
   }
 }
+
 export class Migration {
   constructor(
     readonly catalog: ProjectCatalog,
     readonly store: SqliteStore,
     readonly batchSize: number,
+    readonly byteBudget = 1048576,
   ) {}
   status(id: string) {
     const run = this.store.get('wiki-migrations', id, Run)
     if (!run) throw new LylflowError('MIGRATION', 'Unknown migration')
     return run
+  }
+  private async hash(path: string, signal: AbortSignal) {
+    const value = createHash('sha256')
+    for await (const chunk of createReadStream(path, {
+      signal,
+      highWaterMark: Math.min(65536, this.byteBudget),
+    })) {
+      signal.throwIfAborted()
+      value.update(chunk)
+      await setImmediate(undefined, { signal })
+    }
+    return value.digest('hex')
+  }
+  private async copy(
+    source: string,
+    target: string,
+    hash: string,
+    signal: AbortSignal,
+  ) {
+    await mkdir(dirname(target), { recursive: true })
+    const temporary = target + '.' + randomUUID() + '.tmp'
+    try {
+      await pipeline(
+        createReadStream(source, {
+          highWaterMark: Math.min(65536, this.byteBudget),
+        }),
+        createWriteStream(temporary, { flags: 'wx' }),
+        { signal },
+      )
+      if ((await this.hash(temporary, signal)) !== hash)
+        throw new LylflowError(
+          'MIGRATION_CONFLICT',
+          'Source changed while copying',
+        )
+      const file = await open(temporary, 'r+')
+      try {
+        await file.sync()
+      } finally {
+        await file.close()
+      }
+      signal.throwIfAborted()
+      try {
+        await link(temporary, target)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      }
+      if ((await this.hash(target, signal)) !== hash)
+        throw new LylflowError(
+          'MIGRATION_CONFLICT',
+          'Destination differs. Preserve it and resolve the conflict.',
+        )
+    } finally {
+      try {
+        await unlink(temporary)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      }
+    }
+  }
+  private batch(id: string, cursor: string) {
+    const result = []
+    let bytes = 0
+    for (const row of this.store.page(
+      'migration-files:' + id,
+      cursor,
+      this.batchSize,
+      this.store.maxRecordBytes,
+    )) {
+      const entry = Entry.parse(row.value)
+      // An oversized file streams alone with bounded buffers; other files wait.
+      if (result.length && bytes + entry.bytes > this.byteBudget) break
+      bytes += entry.bytes
+      result.push({ id: row.id, entry })
+    }
+    return result
   }
   async plan(repo: string, signal: AbortSignal) {
     const layout = await this.catalog.resolve(repo)
@@ -65,34 +157,37 @@ export class Migration {
       )
     const id = randomUUID()
     let count = 0
-    const sources = [
-      { base: layout.wiki, prefix: 'wiki/' },
-      { base: layout.raw, prefix: 'raw/' },
-    ]
-    for (const { base, prefix } of sources) {
-      await resolveProjectPath(layout, prefix === 'wiki/' ? 'wiki' : 'raw', '')
+    for (const [area, prefix] of [
+      ['wiki', 'wiki/'],
+      ['raw', 'raw/'],
+    ] as const) {
+      const base = await resolveProjectPath(layout, area, '')
       for await (const path of files(base)) {
         signal.throwIfAborted()
-        const source = join(base, path)
+        const source = await resolveProjectPath(layout, area, path)
+        const hash = await this.hash(source, signal)
+        signal.throwIfAborted()
         this.store.put('migration-files:' + id, prefix + path, {
           source,
           target: prefix + path,
-          digest: await hash(source),
+          digest: hash,
           bytes: (await stat(source)).size,
         })
         count++
       }
     }
     for (const path of ['schema.md', 'purpose.md', 'index.md', 'log.md']) {
-      const source = join(layout.root, path)
+      const source = await resolveProjectPath(layout, 'root', path)
       try {
         const info = await lstat(source)
-        if (info.isSymbolicLink() || !info.isFile())
+        if (!info.isFile())
           throw new LylflowError('PATH', 'Invalid migration source')
+        const hash = await this.hash(source, signal)
+        signal.throwIfAborted()
         this.store.put('migration-files:' + id, path, {
           source,
           target: path,
-          digest: await hash(source),
+          digest: hash,
           bytes: info.size,
         })
         count++
@@ -100,7 +195,8 @@ export class Migration {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       }
     }
-    const run = { id, repo, state: 'planned' as const, cursor: '', count }
+    const run = Run.parse({ id, repo, state: 'planned', cursor: '', count })
+    signal.throwIfAborted()
     this.store.put('wiki-migrations', id, run)
     this.store.put('migration-latest', repo, id)
     return run
@@ -110,9 +206,21 @@ export class Migration {
       this.applyBatch(id, signal),
     )
   }
+  private async sourcePath(
+    layout: ProjectLayout,
+    entry: z.infer<typeof Entry>,
+  ) {
+    if (entry.target.startsWith('wiki/'))
+      return resolveProjectPath(layout, 'wiki', entry.target.slice(5))
+    if (entry.target.startsWith('raw/'))
+      return resolveProjectPath(layout, 'raw', entry.target.slice(4))
+    return resolveProjectPath(layout, 'root', entry.target)
+  }
   private async applyBatch(id: string, signal: AbortSignal) {
     let run = this.status(id)
     if (run.state === 'completed') return run
+    if (this.store.get('migration-latest', run.repo, z.string()) !== id)
+      throw new LylflowError('MIGRATION', 'Use the latest migration plan')
     const layout = await this.catalog.resolve(run.repo)
     if (layout.version !== 1)
       throw new LylflowError(
@@ -136,167 +244,205 @@ export class Migration {
           'lylflow.sqlite',
         )
         await this.store.backup(backup)
-        let backupCursor = ''
-        for (;;) {
-          const entries = this.store.page(
-            'migration-files:' + id,
-            backupCursor,
-            this.batchSize,
-            this.store.maxRecordBytes * this.batchSize,
-          )
-          if (!entries.length) break
-          for (const row of entries) {
-            signal.throwIfAborted()
-            const entry = Entry.parse(row.value)
-            if ((await hash(entry.source)) !== entry.digest)
-              throw new LylflowError(
-                'MIGRATION_CONFLICT',
-                'Source changed before backup',
-              )
-            const target = await resolveProjectPath(
-              { ...targetLayout, root: join(dirname(backup), 'files') },
-              'root',
-              entry.target,
-            )
-            await mkdir(dirname(target), { recursive: true })
-            try {
-              await copyFile(entry.source, target, constants.COPYFILE_EXCL)
-            } catch (error) {
-              if ((error as NodeJS.ErrnoException).code !== 'EEXIST')
-                throw error
-            }
-            if ((await hash(target)) !== entry.digest)
-              throw new LylflowError(
-                'MIGRATION_CONFLICT',
-                'Backup content differs from the migration plan',
-              )
-            backupCursor = row.id
-          }
-        }
-        run = { ...run, backup, state: 'copying' }
+        signal.throwIfAborted()
+        run = { ...run, backup, phase: 'backup', state: 'copying' }
         this.store.put('wiki-migrations', id, run)
         this.store.put('layouts', run.repo, { version: 1, migrating: true })
       }
-      const rows = this.store.page(
-        'migration-files:' + id,
-        run.cursor,
-        this.batchSize,
-        this.store.maxRecordBytes * this.batchSize,
-      )
-      for (const row of rows) {
+      const phase = run.phase ?? 'copy'
+      const cursor =
+        phase === 'backup'
+          ? run.backupCursor
+          : phase === 'verify'
+            ? run.verifyCursor
+            : run.cursor
+      for (const { id: key, entry } of this.batch(id, cursor)) {
         signal.throwIfAborted()
-        const entry = Entry.parse(row.value)
-        if ((await hash(entry.source)) !== entry.digest)
+        const source = await this.sourcePath(layout, entry)
+        const target = await resolveProjectPath(
+          phase === 'backup'
+            ? { ...targetLayout, root: join(dirname(run.backup!), 'files') }
+            : targetLayout,
+          'root',
+          entry.target,
+        )
+        if ((await this.hash(source, signal)) !== entry.digest)
           throw new LylflowError(
             'MIGRATION_CONFLICT',
             'Source changed after migration planning',
           )
-        const target = await resolveProjectPath(
-          targetLayout,
-          'root',
-          entry.target,
-        )
-        await mkdir(dirname(target), { recursive: true })
-        try {
-          await copyFile(entry.source, target, constants.COPYFILE_EXCL)
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+        if (phase !== 'verify')
+          await this.copy(source, target, entry.digest, signal)
+        else {
+          if ((await this.hash(target, signal)) !== entry.digest)
+            throw new LylflowError(
+              'MIGRATION_CONFLICT',
+              'Files changed before migration completion',
+            )
+          const sourceInfo = await stat(source),
+            targetInfo = await stat(target)
+          this.store.put('migration-verified:' + id, key, {
+            sourceMtime: sourceInfo.mtimeMs,
+            targetMtime: targetInfo.mtimeMs,
+            bytes: sourceInfo.size,
+          })
         }
-        if ((await hash(target)) !== entry.digest)
-          throw new LylflowError(
-            'MIGRATION_CONFLICT',
-            'Destination differs. Preserve it and resolve the conflict.',
-          )
-        run = { ...run, cursor: row.id, state: 'copying' }
+        signal.throwIfAborted()
+        run = {
+          ...run,
+          state: 'copying',
+          ...(phase === 'backup'
+            ? { backupCursor: key }
+            : phase === 'verify'
+              ? { verifyCursor: key }
+              : { cursor: key }),
+        }
         this.store.put('wiki-migrations', id, run)
       }
+      const after =
+        phase === 'backup'
+          ? run.backupCursor
+          : phase === 'verify'
+            ? run.verifyCursor
+            : run.cursor
       if (
-        rows.length < this.batchSize ||
         !this.store.page(
           'migration-files:' + id,
-          run.cursor,
+          after,
           1,
           this.store.maxRecordBytes,
         ).length
       ) {
-        let sourceCount = 0
-        for (const [area, prefix] of [
-          ['wiki', 'wiki/'],
-          ['raw', 'raw/'],
-        ] as const) {
-          const base = await resolveProjectPath(layout, area, '')
-          for await (const path of files(base)) {
-            signal.throwIfAborted()
-            if (!this.store.get('migration-files:' + id, prefix + path, Entry))
-              throw new LylflowError(
-                'MIGRATION_CONFLICT',
-                'A source file was added after planning. Create a new migration plan.',
-              )
-            sourceCount++
-          }
+        if (phase !== 'verify')
+          run = { ...run, phase: phase === 'backup' ? 'copy' : 'verify' }
+        else {
+          await this.activate(run, layout, targetLayout, signal)
+          run = { ...run, state: 'completed' }
+          this.store.transaction(() => {
+            this.store.put('layouts', run.repo, {
+              version: 2,
+              migrating: false,
+            })
+            this.store.put('wiki-migrations', id, run)
+          })
         }
-        for (const path of ['schema.md', 'purpose.md', 'index.md', 'log.md']) {
-          try {
-            await lstat(await resolveProjectPath(layout, 'root', path))
-            if (!this.store.get('migration-files:' + id, path, Entry))
-              throw new LylflowError(
-                'MIGRATION_CONFLICT',
-                'A project file was added after planning',
-              )
-            sourceCount++
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-          }
-        }
-        if (sourceCount !== run.count)
-          throw new LylflowError(
-            'MIGRATION_CONFLICT',
-            'Source file count changed after planning',
-          )
-        let cursor = ''
-        for (;;) {
-          const page = this.store.page(
-            'migration-files:' + id,
-            cursor,
-            this.batchSize,
-            this.store.maxRecordBytes * this.batchSize,
-          )
-          if (!page.length) break
-          for (const row of page) {
-            signal.throwIfAborted()
-            const entry = Entry.parse(row.value)
-            const target = await resolveProjectPath(
-              targetLayout,
-              'root',
-              entry.target,
-            )
-            if (
-              (await hash(entry.source)) !== entry.digest ||
-              (await hash(target)) !== entry.digest
-            )
-              throw new LylflowError(
-                'MIGRATION_CONFLICT',
-                'Files changed before migration completion',
-              )
-            cursor = row.id
-          }
-        }
-        run = { ...run, state: 'completed' }
-        this.store.transaction(() => {
-          this.store.put('layouts', run.repo, { version: 2, migrating: false })
-          this.store.put('wiki-migrations', id, run)
-        })
+        this.store.put('wiki-migrations', id, run)
       }
       return run
     } catch (error) {
       if (signal.aborted) throw error
-      run = {
+      this.store.put('wiki-migrations', id, {
         ...run,
         state: 'blocked',
         error: error instanceof Error ? error.message : String(error),
-      }
-      this.store.put('wiki-migrations', id, run)
+      })
       throw error
+    }
+  }
+  private async activate(
+    run: z.infer<typeof Run>,
+    layout: ProjectLayout,
+    targetLayout: ProjectLayout,
+    signal: AbortSignal,
+  ) {
+    let count = 0
+    for (const [area, prefix] of [
+      ['wiki', 'wiki/'],
+      ['raw', 'raw/'],
+    ] as const) {
+      for await (const path of files(
+        await resolveProjectPath(layout, area, ''),
+      )) {
+        signal.throwIfAborted()
+        if (!this.store.get('migration-files:' + run.id, prefix + path, Entry))
+          throw new LylflowError(
+            'MIGRATION_CONFLICT',
+            'A source file was added after planning',
+          )
+        if (++count % this.batchSize === 0)
+          await setImmediate(undefined, { signal })
+      }
+    }
+    for (const path of ['schema.md', 'purpose.md', 'index.md', 'log.md']) {
+      try {
+        await lstat(await resolveProjectPath(layout, 'root', path))
+        if (!this.store.get('migration-files:' + run.id, path, Entry))
+          throw new LylflowError(
+            'MIGRATION_CONFLICT',
+            'A project file was added after planning',
+          )
+        count++
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      }
+    }
+    if (count !== run.count)
+      throw new LylflowError(
+        'MIGRATION_CONFLICT',
+        'Source file count changed after planning',
+      )
+    let cursor = ''
+    for (;;) {
+      const rows = this.store.page(
+        'migration-files:' + run.id,
+        cursor,
+        this.batchSize,
+        this.store.maxRecordBytes,
+      )
+      if (!rows.length) break
+      for (const row of rows) {
+        const entry = Entry.parse(row.value)
+        const checked = this.store.get(
+          'migration-verified:' + run.id,
+          row.id,
+          Verified,
+        )
+        const source = await stat(await this.sourcePath(layout, entry)),
+          target = await stat(
+            await resolveProjectPath(targetLayout, 'root', entry.target),
+          )
+        if (
+          !checked ||
+          source.mtimeMs !== checked.sourceMtime ||
+          target.mtimeMs !== checked.targetMtime ||
+          source.size !== checked.bytes ||
+          target.size !== checked.bytes
+        )
+          throw new LylflowError(
+            'MIGRATION_CONFLICT',
+            'File changed after its verification checkpoint',
+          )
+        cursor = row.id
+      }
+      await setImmediate(undefined, { signal })
+    }
+    cursor = ''
+    for (;;) {
+      const rows = this.store.page(
+        'pages:' + run.repo,
+        cursor,
+        this.batchSize,
+        this.store.maxRecordBytes,
+      )
+      if (!rows.length) break
+      for (const row of rows) {
+        const page = z
+          .object({
+            digest: z.string(),
+            generation: z.number().default(0),
+            pending: z.boolean().optional(),
+          })
+          .parse(row.value)
+        if (!page.pending && !row.id.includes('/rules/'))
+          this.store.put('wiki-index', row.id, {
+            repo: run.repo,
+            id: row.id,
+            digest: page.digest,
+            generation: page.generation,
+          })
+        cursor = row.id
+      }
+      await setImmediate(undefined, { signal })
     }
   }
 }

@@ -1,5 +1,5 @@
 diff --git a/client/bundle.js b/client/bundle.js
-index c311100018c4e917d0330c642d4a0468aaed58c5..29a88a850f868b16409223b43d29a8848ca977dc 100644
+index c311100018c4e917d0330c642d4a0468aaed58c5..2be973802e225e732872b6b87cb4bd70feb74e5f 100644
 --- a/client/bundle.js
 +++ b/client/bundle.js
 @@ -37,8 +37,32 @@ window.__ModuleLoader__.load({
@@ -310,81 +310,169 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..29a88a850f868b16409223b43d29a884
              ),
            ),
          ),
-@@ -1121,25 +1217,26 @@ window.__ModuleLoader__.load({
+@@ -1121,34 +1217,49 @@ window.__ModuleLoader__.load({
        const tt = useT()
        const { kb, kbName, onDone, onHint, onSaved } = props
        const [state, setState] = React.useState({ status: 'loading' })
 +      const operation = React.useRef(null)
++      const lifecycle = React.useRef({ epoch: 0, controller: null, saving: false })
++      const [saving, setSaving] = React.useState(false)
  
        React.useEffect(() => {
          let alive = true
++        const controller = new AbortController()
++        lifecycle.current.epoch++
++        lifecycle.current.controller = controller
++        lifecycle.current.saving = false
++        setSaving(false)
          setState({ status: 'loading' })
 -        fetch(`${API}/schema?kb=${encodeURIComponent(kb || 'main')}`)
-+        fetch(`${API}/schema?kb=${encodeURIComponent(kb || '')}`)
++        fetch(`${API}/schema?kb=${encodeURIComponent(kb || '')}`, { signal: controller.signal })
            .then(readJson)
 -          .then((d) => { if (alive) setState({ status: 'ok', text: d.text, exists: d.exists !== false, dirty: false }) })
 +          .then((d) => { if (alive) setState({ status: 'ok', text: d.text, digest: d.digest, exists: d.exists !== false, dirty: false }) })
            .catch((e) => { if (alive) setState({ status: 'error', message: String((e && e.message) || e) }) })
-         return () => { alive = false }
+-        return () => { alive = false }
++        return () => { alive = false; lifecycle.current.epoch++; controller.abort() }
        }, [kb])
  
        const save = async () => {
++        if (lifecycle.current.saving) return
++        lifecycle.current.saving = true
++        setSaving(true)
++        const epoch = lifecycle.current.epoch
          try {
 -          await readJson(await fetch(`${API}/schema?kb=${encodeURIComponent(kb || 'main')}`, {
+-            method: 'PUT',
 +          const saved = await readJson(await fetch(`${API}/schema?kb=${encodeURIComponent(kb || '')}`, {
-             method: 'PUT',
++            method: 'PUT', signal: lifecycle.current.controller.signal,
              headers: { 'content-type': 'application/json' },
 -            body: JSON.stringify({ text: state.text }),
 +            body: JSON.stringify({ text: state.text, expectedDigest: state.digest, operationId: editorOperation(operation, state.digest, state.text) }),
            }))
 -          setState((s) => ({ ...s, dirty: false, exists: true }))
++          if (lifecycle.current.epoch !== epoch) return
 +          setState((s) => ({ ...s, dirty: false, exists: true, digest: saved.digest }))
            onHint(tt('schemaSavedHint'))
            if (onSaved) onSaved()
-         } catch (e) { onHint(tt('schemaSaveFail') + ((e && e.message) || e)) }
-@@ -1147,7 +1244,7 @@ window.__ModuleLoader__.load({
+-        } catch (e) { onHint(tt('schemaSaveFail') + ((e && e.message) || e)) }
++        } catch (e) { if (lifecycle.current.epoch === epoch) onHint(tt('schemaSaveFail') + ((e && e.message) || e)) }
++        finally { if (lifecycle.current.epoch === epoch) { lifecycle.current.saving = false; setSaving(false) } }
+       }
  
        const resetDefault = async () => {
++        const epoch = lifecycle.current.epoch
          try {
 -          const d = await readJson(await fetch(`${API}/schema/default`))
+-          setState((s) => ({ ...s, text: d.text, dirty: true }))
 +          const d = await readJson(await fetch(`${API}/schema/default?kb=${encodeURIComponent(kb)}`))
-           setState((s) => ({ ...s, text: d.text, dirty: true }))
++          if (lifecycle.current.epoch === epoch) setState((s) => ({ ...s, text: d.text, dirty: true }))
          } catch (e) { onHint(tt('schemaResetFail') + ((e && e.message) || e)) }
        }
-@@ -1187,25 +1284,26 @@ window.__ModuleLoader__.load({
+ 
+@@ -1157,21 +1268,21 @@ window.__ModuleLoader__.load({
+       return h('div', { className: 'kb-schema' },
+         h('div', { className: 'kb-docbar' },
+           h('span', { className: 'kb-docpath' }, tt('schemaPath', { name: kbName || tt('schemaMainLib') })),
+-          h('button', { className: 'kb-btn', title: tt('schemaResetTitle'), onClick: resetDefault }, tt('schemaResetBtn')),
+-          h('button', { className: 'kb-btn', onClick: () => { if (!state.dirty || window.confirm(tt('schemaDirtyConfirm'))) onDone() } }, tt('cancel')),
+-          h('button', { className: 'kb-btn primary', disabled: !state.dirty, title: '⌘S / Ctrl+S', onClick: save }, tt('save')),
++          h('button', { className: 'kb-btn', title: tt('schemaResetTitle'), disabled: saving, onClick: resetDefault }, tt('schemaResetBtn')),
++          h('button', { className: 'kb-btn', disabled: saving, onClick: () => { if (!state.dirty || window.confirm(tt('schemaDirtyConfirm'))) onDone() } }, tt('cancel')),
++          h('button', { className: 'kb-btn primary', disabled: saving || !state.dirty, title: '⌘S / Ctrl+S', onClick: save }, tt('save')),
+         ),
+         h('p', { className: 'kb-schema-hint' },
+           h('b', null, tt('schemaHintBold')), tt('schemaHint'),
+           !state.exists ? tt('schemaNotExist') : null,
+         ),
+         h('textarea', {
+-          className: 'kb-schema-ta', value: state.text, spellCheck: false,
++          className: 'kb-schema-ta', disabled: saving, value: state.text, spellCheck: false,
+           onChange: (e) => setState((s) => ({ ...s, text: e.target.value, dirty: true })),
+           onKeyDown: (e) => {
+             if ((e.metaKey || e.ctrlKey) && (e.key === 's' || e.key === 'S') && !(e.isComposing === true)) {
+               e.preventDefault()
+-              if (state.dirty) save()
++              if (state.dirty && !saving) save()
+             }
+           },
+         }),
+@@ -1187,29 +1298,43 @@ window.__ModuleLoader__.load({
        const tt = useT()
        const { rel, kb, onDone, onHint, onSaved } = props
        const [state, setState] = React.useState({ status: 'loading' })
 +      const operation = React.useRef(null)
++      const lifecycle = React.useRef({ epoch: 0, controller: null, saving: false })
++      const [saving, setSaving] = React.useState(false)
  
        React.useEffect(() => {
          let alive = true
++        const controller = new AbortController()
++        lifecycle.current.epoch++
++        lifecycle.current.controller = controller
++        lifecycle.current.saving = false
++        setSaving(false)
          setState({ status: 'loading' })
 -        fetch(API + '/file?path=' + encodeURIComponent(rel) + '&kb=' + encodeURIComponent(kb || 'main'))
 -          .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text() })
 -          .then((text) => { if (alive) setState({ status: 'ok', text, dirty: false }) })
-+        fetch(API + '/file?path=' + encodeURIComponent(rel) + '&kb=' + encodeURIComponent(kb || ''))
++        fetch(API + '/file?path=' + encodeURIComponent(rel) + '&kb=' + encodeURIComponent(kb || ''), { signal: controller.signal })
 +          .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text().then((text) => ({ text, digest: (r.headers.get('etag') || '').replace(/^\"|\"$/g, '') })) })
 +          .then((d) => { if (alive) setState({ status: 'ok', text: d.text, digest: d.digest, dirty: false }) })
            .catch((e) => { if (alive) setState({ status: 'error', message: String((e && e.message) || e) }) })
-         return () => { alive = false }
+-        return () => { alive = false }
++        return () => { alive = false; lifecycle.current.epoch++; controller.abort() }
        }, [kb, rel])
  
        const save = async () => {
++        if (lifecycle.current.saving) return
++        lifecycle.current.saving = true
++        setSaving(true)
++        const epoch = lifecycle.current.epoch
          try {
 -          await readJson(await fetch(API + '/doc?kb=' + encodeURIComponent(kb || 'main'), {
+-            method: 'PUT',
 +          const saved = await readJson(await fetch(API + '/doc?kb=' + encodeURIComponent(kb || ''), {
-             method: 'PUT',
++            method: 'PUT', signal: lifecycle.current.controller.signal,
              headers: { 'content-type': 'application/json' },
 -            body: JSON.stringify({ path: rel, text: state.text }),
 +            body: JSON.stringify({ path: rel, text: state.text, expectedDigest: state.digest, operationId: editorOperation(operation, state.digest, state.text) }),
            }))
 -          setState((s) => ({ ...s, dirty: false }))
++          if (lifecycle.current.epoch !== epoch) return
 +          setState((s) => ({ ...s, dirty: false, digest: saved.digest }))
            onHint(tt('docSavedHint'))
            if (onSaved) onSaved()
            if (onDone) onDone()
-@@ -1245,9 +1343,9 @@ window.__ModuleLoader__.load({
+-        } catch (e) { onHint(tt('docSaveFail') + ((e && e.message) || e)) }
++        } catch (e) { if (lifecycle.current.epoch === epoch) onHint(tt('docSaveFail') + ((e && e.message) || e)) }
++        finally { if (lifecycle.current.epoch === epoch) { lifecycle.current.saving = false; setSaving(false) } }
+       }
+ 
+       if (state.status === 'loading') return h('div', { className: 'kb-spin' }, tt('loading'))
+@@ -1217,17 +1342,17 @@ window.__ModuleLoader__.load({
+       return h('div', { className: 'kb-schema' },
+         h('div', { className: 'kb-docbar' },
+           h('span', { className: 'kb-docpath', title: rel }, rel),
+-          h('button', { className: 'kb-btn', onClick: () => { if (!state.dirty || window.confirm(tt('docDirtyConfirm'))) onDone() } }, tt('cancel')),
+-          h('button', { className: 'kb-btn primary', disabled: !state.dirty, title: '⌘S / Ctrl+S', onClick: save }, tt('save')),
++          h('button', { className: 'kb-btn', disabled: saving, onClick: () => { if (!state.dirty || window.confirm(tt('docDirtyConfirm'))) onDone() } }, tt('cancel')),
++          h('button', { className: 'kb-btn primary', disabled: saving || !state.dirty, title: '⌘S / Ctrl+S', onClick: save }, tt('save')),
+         ),
+         h('p', { className: 'kb-schema-hint' }, h('b', null, tt('docEditHintBold')), tt('docEditHint')),
+         h('textarea', {
+-          className: 'kb-schema-ta', value: state.text, spellCheck: false, style: { minHeight: '58vh' },
++          className: 'kb-schema-ta', disabled: saving, value: state.text, spellCheck: false, style: { minHeight: '58vh' },
+           onChange: (e) => setState((s) => ({ ...s, text: e.target.value, dirty: true })),
+           onKeyDown: (e) => {
+             if ((e.metaKey || e.ctrlKey) && (e.key === 's' || e.key === 'S') && !(e.isComposing === true)) {
+               e.preventDefault()
+-              if (state.dirty) save()
++              if (state.dirty && !saving) save()
+             }
+           },
+         }),
+@@ -1245,9 +1370,9 @@ window.__ModuleLoader__.load({
  
        const load = React.useCallback(() => {
          setState((s) => ({ ...s, status: 'loading' }))
@@ -396,7 +484,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..29a88a850f868b16409223b43d29a884
            .catch((e) => setState({ status: 'error', message: String((e && e.message) || e) }))
        }, [kb])
        React.useEffect(() => { load() }, [load])
-@@ -1255,8 +1353,8 @@ window.__ModuleLoader__.load({
+@@ -1255,8 +1380,8 @@ window.__ModuleLoader__.load({
        const act = async (kind, it) => {
          if (kind === 'purge' && !window.confirm(tt('trashPurgeConfirm', { name: it.rel }))) return
          try {
@@ -407,7 +495,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..29a88a850f868b16409223b43d29a884
            }))
            onHint(kind === 'restore' ? tt('trashRestoredHint', { rel: it.rel }) : tt('trashPurgedHint', { rel: it.rel }))
            if (onChanged) onChanged()
-@@ -1267,7 +1365,7 @@ window.__ModuleLoader__.load({
+@@ -1267,7 +1392,7 @@ window.__ModuleLoader__.load({
        const purgeAll = async () => {
          if (!window.confirm(tt('trashPurgeAllConfirm', { n: state.items.length }))) return
          try {
@@ -416,7 +504,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..29a88a850f868b16409223b43d29a884
              method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
            }))
            onHint(tt('trashPurgedAllHint', { n: state.items.length }))
-@@ -1285,6 +1383,7 @@ window.__ModuleLoader__.load({
+@@ -1285,6 +1410,7 @@ window.__ModuleLoader__.load({
            h('button', { className: 'kb-btn', onClick: load }, tt('refresh')),
            state.items.length ? h('button', { className: 'kb-btn danger', onClick: purgeAll }, tt('trashPurgeAllBtn')) : null,
          ),
@@ -424,7 +512,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..29a88a850f868b16409223b43d29a884
          state.items.length === 0 ? h('div', { className: 'kb-empty' }, tt('trashEmpty')) : null,
          state.items.map((it) => h('div', { key: it.entry, className: 'kb-docbar' },
            h('span', { className: 'kb-docpath', title: it.entry }, it.rel),
-@@ -1306,16 +1405,16 @@ window.__ModuleLoader__.load({
+@@ -1306,16 +1432,16 @@ window.__ModuleLoader__.load({
  
        const load = React.useCallback(() => {
          setState({ status: 'loading' })
@@ -444,7 +532,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..29a88a850f868b16409223b43d29a884
            setViewing({ ts, text: d.text })
          } catch (e) { onHint(tt('historyReadFail') + ((e && e.message) || e)) }
        }
-@@ -1323,9 +1422,9 @@ window.__ModuleLoader__.load({
+@@ -1323,9 +1449,9 @@ window.__ModuleLoader__.load({
        const restore = async (ts) => {
          if (!window.confirm(tt('historyRestoreConfirm', { rel, ts: ts.slice(0, 15) }))) return
          try {
@@ -456,7 +544,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..29a88a850f868b16409223b43d29a884
            }))
            onHint(tt('historyRestoredHint'))
            onRestored()
-@@ -1346,6 +1445,7 @@ window.__ModuleLoader__.load({
+@@ -1346,6 +1472,7 @@ window.__ModuleLoader__.load({
            h('button', { className: 'kb-btn', onClick: () => onNav({ kind: 'doc', rel }) }, tt('historyBack')),
            h('button', { className: 'kb-btn', onClick: load }, tt('refresh')),
          ),
@@ -464,7 +552,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..29a88a850f868b16409223b43d29a884
          state.items.length === 0 ? h('div', { className: 'kb-empty' }, tt('historyEmpty')) : null,
          viewing ? h('div', null,
            h('div', { className: 'kb-docbar' },
-@@ -1377,21 +1477,22 @@ window.__ModuleLoader__.load({
+@@ -1377,21 +1504,22 @@ window.__ModuleLoader__.load({
        React.useEffect(() => {
          let alive = true
          setState({ status: 'loading' })
@@ -490,7 +578,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..29a88a850f868b16409223b43d29a884
          hits.map((hit, i) => h('div', { className: 'kb-hit', key: i },
            h('button', { className: 'kb-hit-file', onClick: () => onNav({ kind: 'doc', rel: hit.rel }) }, '📄', hit.rel),
            h('button', { className: 'kb-item', style: { width: 'auto', display: 'inline-flex', marginLeft: 8, padding: '0 6px', fontSize: 11 }, onClick: () => onAt(hit.rel) }, '@'),
-@@ -1560,7 +1661,7 @@ window.__ModuleLoader__.load({
+@@ -1560,7 +1688,7 @@ window.__ModuleLoader__.load({
      let kbRootCache = null // { root, at }
      async function fetchKbRoot() {
        if (kbRootCache && Date.now() - kbRootCache.at < 60000) return kbRootCache.root
@@ -499,7 +587,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..29a88a850f868b16409223b43d29a884
        if (root) kbRootCache = { root, at: Date.now() }
        return root
      }
-@@ -1839,10 +1940,8 @@ window.__ModuleLoader__.load({
+@@ -1839,10 +1967,8 @@ window.__ModuleLoader__.load({
        }
        const waitObserver = new MutationObserver(tryPlace)
        waitObserver.observe(document.body, { childList: true, subtree: true })
@@ -510,7 +598,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..29a88a850f868b16409223b43d29a884
          waitObserver.disconnect()
          try { if (root) root.unmount() } catch {}
          try { if (container) container.remove() } catch {}
-@@ -1885,14 +1984,6 @@ window.__ModuleLoader__.load({
+@@ -1885,14 +2011,6 @@ window.__ModuleLoader__.load({
        }
        applyLabel()
        entry.addEventListener('click', () => { if (kbOpen) kbOpen() })
@@ -525,7 +613,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..29a88a850f868b16409223b43d29a884
        // 语言切换时刷新 DOM 入口文案：apply 里 ctx.locale.subscribe(notifyLocale) → localeListeners 回调 applyLabel
        localeListeners.add(applyLabel)
        let root
-@@ -1911,10 +2002,8 @@ window.__ModuleLoader__.load({
+@@ -1911,10 +2029,8 @@ window.__ModuleLoader__.load({
        }
        const waitObserver = new MutationObserver(() => tryPlace())
        waitObserver.observe(document.body, { childList: true, subtree: true })
@@ -536,7 +624,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..29a88a850f868b16409223b43d29a884
          waitObserver.disconnect()
          rootObserver.disconnect()
          localeListeners.delete(applyLabel)
-@@ -2071,27 +2160,32 @@ window.__ModuleLoader__.load({
+@@ -2071,27 +2187,32 @@ window.__ModuleLoader__.load({
        const [query, setQuery] = React.useState('')
        const [error, setError] = React.useState(null)
        const [toast, setToast] = React.useState(null)
@@ -574,7 +662,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..29a88a850f868b16409223b43d29a884
  
        const queueAction = async (op, body) => {
          try {
-@@ -2111,12 +2205,12 @@ window.__ModuleLoader__.load({
+@@ -2111,12 +2232,12 @@ window.__ModuleLoader__.load({
          setError(null)
          fetch(`${API}/status?kb=${encodeURIComponent(kbId)}`)
            .then(readJson)
@@ -589,7 +677,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..29a88a850f868b16409223b43d29a884
        }, [open, kbId])
        React.useEffect(() => { activeKbId = kbId }, [kbId])
  
-@@ -2132,7 +2226,8 @@ window.__ModuleLoader__.load({
+@@ -2132,7 +2253,8 @@ window.__ModuleLoader__.load({
  
        const showHint = (msg) => {
          setToast(msg)
@@ -599,7 +687,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..29a88a850f868b16409223b43d29a884
        }
  
        const atRel = (rel) => {
-@@ -2170,23 +2265,16 @@ window.__ModuleLoader__.load({
+@@ -2170,23 +2292,16 @@ window.__ModuleLoader__.load({
        }
  
        // 页面反馈:记录进本库 wiki/meta/feedback.md;勾选自动处理时由后台会话执行,执行器缺席降级为写入输入框
@@ -629,7 +717,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..29a88a850f868b16409223b43d29a884
        }
  
        const upload = async (dir, files) => {
-@@ -2216,7 +2304,7 @@ window.__ModuleLoader__.load({
+@@ -2216,7 +2331,7 @@ window.__ModuleLoader__.load({
          try {
            await readJson(await fetch(`${API}/kb/delete`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: k.id }) }))
            fetchKbs(true).then((l) => setKbs(l || []))
@@ -638,7 +726,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..29a88a850f868b16409223b43d29a884
            setReloadTick((tk) => tk + 1)
            showHint(tt('toastDelDone', { name: k.name }))
          } catch (e) { showHint(tt('toastDelFail') + ((e && e.message) || e)) }
-@@ -2280,9 +2368,9 @@ window.__ModuleLoader__.load({
+@@ -2280,9 +2395,9 @@ window.__ModuleLoader__.load({
          if (n.kind === 'search') setQuery(n.q)
        }
  
@@ -650,7 +738,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..29a88a850f868b16409223b43d29a884
            showHint(tt('deletedHint'))
            setReloadTick((tk) => tk + 1)
            setNav({ kind: 'doc', rel: 'index.md' })
-@@ -2324,6 +2412,8 @@ window.__ModuleLoader__.load({
+@@ -2324,6 +2439,8 @@ window.__ModuleLoader__.load({
              }),
              h('button', { className: 'kb-btn', title: tt('askAiTitle'), onClick: askAi }, tt('askAiBtn')),
              h('span', { className: 'kb-root', title: status && status.root }, status && status.root ? status.root : ''),
@@ -659,7 +747,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..29a88a850f868b16409223b43d29a884
              queueBtn,
              h('label', { className: 'kb-btn primary', style: { cursor: 'pointer' }, title: tt('uploadTitle') },
                tt('uploadBtn'),
-@@ -2332,7 +2422,7 @@ window.__ModuleLoader__.load({
+@@ -2332,7 +2449,7 @@ window.__ModuleLoader__.load({
                  onChange: (e) => { const fs = Array.from(e.target.files || []); e.target.value = ''; if (fs.length) upload(uploadTargetDir(), fs) },
                }),
              ),
@@ -668,7 +756,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..29a88a850f868b16409223b43d29a884
              h('button', { className: 'kb-btn', onClick: () => setOpen(false) }, tt('close')),
            ),
            h('div', { className: 'kb-body' },
-@@ -2340,26 +2430,25 @@ window.__ModuleLoader__.load({
+@@ -2340,26 +2457,25 @@ window.__ModuleLoader__.load({
                h('div', { className: 'kb-kbrow' },
                  h('select', {
                    className: 'kb-kbsel', value: kbs ? kbId : '', title: tt('switchKb'), 'aria-label': tt('switchKbAria'),
@@ -700,7 +788,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..29a88a850f868b16409223b43d29a884
                !error && nav.kind === 'history' && h(HistoryView, { rel: nav.rel, kb: kbId, onNav, onHint: showHint, onRestored: () => setReloadTick((tk) => tk + 1) }),
                !error && nav.kind === 'schema-edit' && h(SchemaEditor, {
                  kb: kbId, kbName: curKb && curKb.name, onHint: showHint,
-@@ -2374,8 +2463,8 @@ window.__ModuleLoader__.load({
+@@ -2374,8 +2490,8 @@ window.__ModuleLoader__.load({
  
                !error && nav.kind === 'trash' && h(TrashView, {
                  kb: kbId, onNav, onHint: showHint, onChanged: () => setReloadTick((tk) => tk + 1),
@@ -711,7 +799,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..29a88a850f868b16409223b43d29a884
              ),
            ),
          ),
-@@ -2429,7 +2518,7 @@ window.__ModuleLoader__.load({
+@@ -2429,7 +2545,7 @@ window.__ModuleLoader__.load({
                // 语言切换由 locale 服务回调 notifyLocale：自增 localeVersion（驱动 useT/useSyncExternalStore 重渲染）
                // + 通知 localeListeners（DOM 入口 applyLabel 等）。必须以方法调用 ctx.locale.subscribe(fn) 触发，
                // 裸赋值 localeSubscribe = ctx.locale.subscribe 会丢 this、回调时 this.listeners 抛 TypeError（0.7.7 回归）。
@@ -720,7 +808,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..29a88a850f868b16409223b43d29a884
                // 立即通知一次：让已挂载的 DOM 入口和 CSS 变量用 bound（而非兜底词典）刷新
                notifyLocale()
              }
-@@ -2456,20 +2545,6 @@ window.__ModuleLoader__.load({
+@@ -2456,20 +2572,6 @@ window.__ModuleLoader__.load({
            }
          } catch (e) { console.error('[dsh-kb] sidebar entry:', e) }
  
@@ -742,7 +830,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..29a88a850f868b16409223b43d29a884
          try {
            composerScope = null
 diff --git a/client/index.js b/client/index.js
-index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..79a6eb619febba25d363b7fbf8f200e32152f2e3 100644
+index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..cd73fe52108cc0333e2f8d6f3d54b815b5d3552e 100644
 --- a/client/index.js
 +++ b/client/index.js
 @@ -27,8 +27,32 @@ const API = (() => {
@@ -1053,81 +1141,169 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..79a6eb619febba25d363b7fbf8f200e3
          ),
        ),
      ),
-@@ -1111,25 +1207,26 @@ function SchemaEditor(props) {
+@@ -1111,34 +1207,49 @@ function SchemaEditor(props) {
    const tt = useT()
    const { kb, kbName, onDone, onHint, onSaved } = props
    const [state, setState] = React.useState({ status: 'loading' })
 +  const operation = React.useRef(null)
++  const lifecycle = React.useRef({ epoch: 0, controller: null, saving: false })
++  const [saving, setSaving] = React.useState(false)
  
    React.useEffect(() => {
      let alive = true
++    const controller = new AbortController()
++    lifecycle.current.epoch++
++    lifecycle.current.controller = controller
++    lifecycle.current.saving = false
++    setSaving(false)
      setState({ status: 'loading' })
 -    fetch(`${API}/schema?kb=${encodeURIComponent(kb || 'main')}`)
-+    fetch(`${API}/schema?kb=${encodeURIComponent(kb || '')}`)
++    fetch(`${API}/schema?kb=${encodeURIComponent(kb || '')}`, { signal: controller.signal })
        .then(readJson)
 -      .then((d) => { if (alive) setState({ status: 'ok', text: d.text, exists: d.exists !== false, dirty: false }) })
 +      .then((d) => { if (alive) setState({ status: 'ok', text: d.text, digest: d.digest, exists: d.exists !== false, dirty: false }) })
        .catch((e) => { if (alive) setState({ status: 'error', message: String((e && e.message) || e) }) })
-     return () => { alive = false }
+-    return () => { alive = false }
++    return () => { alive = false; lifecycle.current.epoch++; controller.abort() }
    }, [kb])
  
    const save = async () => {
++    if (lifecycle.current.saving) return
++    lifecycle.current.saving = true
++    setSaving(true)
++    const epoch = lifecycle.current.epoch
      try {
 -      await readJson(await fetch(`${API}/schema?kb=${encodeURIComponent(kb || 'main')}`, {
+-        method: 'PUT',
 +      const saved = await readJson(await fetch(`${API}/schema?kb=${encodeURIComponent(kb || '')}`, {
-         method: 'PUT',
++        method: 'PUT', signal: lifecycle.current.controller.signal,
          headers: { 'content-type': 'application/json' },
 -        body: JSON.stringify({ text: state.text }),
 +        body: JSON.stringify({ text: state.text, expectedDigest: state.digest, operationId: editorOperation(operation, state.digest, state.text) }),
        }))
 -      setState((s) => ({ ...s, dirty: false, exists: true }))
++      if (lifecycle.current.epoch !== epoch) return
 +      setState((s) => ({ ...s, dirty: false, exists: true, digest: saved.digest }))
        onHint(tt('schemaSavedHint'))
        if (onSaved) onSaved()
-     } catch (e) { onHint(tt('schemaSaveFail') + ((e && e.message) || e)) }
-@@ -1137,7 +1234,7 @@ function SchemaEditor(props) {
+-    } catch (e) { onHint(tt('schemaSaveFail') + ((e && e.message) || e)) }
++    } catch (e) { if (lifecycle.current.epoch === epoch) onHint(tt('schemaSaveFail') + ((e && e.message) || e)) }
++    finally { if (lifecycle.current.epoch === epoch) { lifecycle.current.saving = false; setSaving(false) } }
+   }
  
    const resetDefault = async () => {
++    const epoch = lifecycle.current.epoch
      try {
 -      const d = await readJson(await fetch(`${API}/schema/default`))
+-      setState((s) => ({ ...s, text: d.text, dirty: true }))
 +      const d = await readJson(await fetch(`${API}/schema/default?kb=${encodeURIComponent(kb)}`))
-       setState((s) => ({ ...s, text: d.text, dirty: true }))
++      if (lifecycle.current.epoch === epoch) setState((s) => ({ ...s, text: d.text, dirty: true }))
      } catch (e) { onHint(tt('schemaResetFail') + ((e && e.message) || e)) }
    }
-@@ -1177,25 +1274,26 @@ function DocEditor(props) {
+ 
+@@ -1147,21 +1258,21 @@ function SchemaEditor(props) {
+   return h('div', { className: 'kb-schema' },
+     h('div', { className: 'kb-docbar' },
+       h('span', { className: 'kb-docpath' }, tt('schemaPath', { name: kbName || tt('schemaMainLib') })),
+-      h('button', { className: 'kb-btn', title: tt('schemaResetTitle'), onClick: resetDefault }, tt('schemaResetBtn')),
+-      h('button', { className: 'kb-btn', onClick: () => { if (!state.dirty || window.confirm(tt('schemaDirtyConfirm'))) onDone() } }, tt('cancel')),
+-      h('button', { className: 'kb-btn primary', disabled: !state.dirty, title: '⌘S / Ctrl+S', onClick: save }, tt('save')),
++      h('button', { className: 'kb-btn', title: tt('schemaResetTitle'), disabled: saving, onClick: resetDefault }, tt('schemaResetBtn')),
++      h('button', { className: 'kb-btn', disabled: saving, onClick: () => { if (!state.dirty || window.confirm(tt('schemaDirtyConfirm'))) onDone() } }, tt('cancel')),
++      h('button', { className: 'kb-btn primary', disabled: saving || !state.dirty, title: '⌘S / Ctrl+S', onClick: save }, tt('save')),
+     ),
+     h('p', { className: 'kb-schema-hint' },
+       h('b', null, tt('schemaHintBold')), tt('schemaHint'),
+       !state.exists ? tt('schemaNotExist') : null,
+     ),
+     h('textarea', {
+-      className: 'kb-schema-ta', value: state.text, spellCheck: false,
++      className: 'kb-schema-ta', disabled: saving, value: state.text, spellCheck: false,
+       onChange: (e) => setState((s) => ({ ...s, text: e.target.value, dirty: true })),
+       onKeyDown: (e) => {
+         if ((e.metaKey || e.ctrlKey) && (e.key === 's' || e.key === 'S') && !(e.isComposing === true)) {
+           e.preventDefault()
+-          if (state.dirty) save()
++          if (state.dirty && !saving) save()
+         }
+       },
+     }),
+@@ -1177,29 +1288,43 @@ function DocEditor(props) {
    const tt = useT()
    const { rel, kb, onDone, onHint, onSaved } = props
    const [state, setState] = React.useState({ status: 'loading' })
 +  const operation = React.useRef(null)
++  const lifecycle = React.useRef({ epoch: 0, controller: null, saving: false })
++  const [saving, setSaving] = React.useState(false)
  
    React.useEffect(() => {
      let alive = true
++    const controller = new AbortController()
++    lifecycle.current.epoch++
++    lifecycle.current.controller = controller
++    lifecycle.current.saving = false
++    setSaving(false)
      setState({ status: 'loading' })
 -    fetch(API + '/file?path=' + encodeURIComponent(rel) + '&kb=' + encodeURIComponent(kb || 'main'))
 -      .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text() })
 -      .then((text) => { if (alive) setState({ status: 'ok', text, dirty: false }) })
-+    fetch(API + '/file?path=' + encodeURIComponent(rel) + '&kb=' + encodeURIComponent(kb || ''))
++    fetch(API + '/file?path=' + encodeURIComponent(rel) + '&kb=' + encodeURIComponent(kb || ''), { signal: controller.signal })
 +      .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text().then((text) => ({ text, digest: (r.headers.get('etag') || '').replace(/^\"|\"$/g, '') })) })
 +      .then((d) => { if (alive) setState({ status: 'ok', text: d.text, digest: d.digest, dirty: false }) })
        .catch((e) => { if (alive) setState({ status: 'error', message: String((e && e.message) || e) }) })
-     return () => { alive = false }
+-    return () => { alive = false }
++    return () => { alive = false; lifecycle.current.epoch++; controller.abort() }
    }, [kb, rel])
  
    const save = async () => {
++    if (lifecycle.current.saving) return
++    lifecycle.current.saving = true
++    setSaving(true)
++    const epoch = lifecycle.current.epoch
      try {
 -      await readJson(await fetch(API + '/doc?kb=' + encodeURIComponent(kb || 'main'), {
+-        method: 'PUT',
 +      const saved = await readJson(await fetch(API + '/doc?kb=' + encodeURIComponent(kb || ''), {
-         method: 'PUT',
++        method: 'PUT', signal: lifecycle.current.controller.signal,
          headers: { 'content-type': 'application/json' },
 -        body: JSON.stringify({ path: rel, text: state.text }),
 +        body: JSON.stringify({ path: rel, text: state.text, expectedDigest: state.digest, operationId: editorOperation(operation, state.digest, state.text) }),
        }))
 -      setState((s) => ({ ...s, dirty: false }))
++      if (lifecycle.current.epoch !== epoch) return
 +      setState((s) => ({ ...s, dirty: false, digest: saved.digest }))
        onHint(tt('docSavedHint'))
        if (onSaved) onSaved()
        if (onDone) onDone()
-@@ -1235,9 +1333,9 @@ function TrashView(props) {
+-    } catch (e) { onHint(tt('docSaveFail') + ((e && e.message) || e)) }
++    } catch (e) { if (lifecycle.current.epoch === epoch) onHint(tt('docSaveFail') + ((e && e.message) || e)) }
++    finally { if (lifecycle.current.epoch === epoch) { lifecycle.current.saving = false; setSaving(false) } }
+   }
+ 
+   if (state.status === 'loading') return h('div', { className: 'kb-spin' }, tt('loading'))
+@@ -1207,17 +1332,17 @@ function DocEditor(props) {
+   return h('div', { className: 'kb-schema' },
+     h('div', { className: 'kb-docbar' },
+       h('span', { className: 'kb-docpath', title: rel }, rel),
+-      h('button', { className: 'kb-btn', onClick: () => { if (!state.dirty || window.confirm(tt('docDirtyConfirm'))) onDone() } }, tt('cancel')),
+-      h('button', { className: 'kb-btn primary', disabled: !state.dirty, title: '⌘S / Ctrl+S', onClick: save }, tt('save')),
++      h('button', { className: 'kb-btn', disabled: saving, onClick: () => { if (!state.dirty || window.confirm(tt('docDirtyConfirm'))) onDone() } }, tt('cancel')),
++      h('button', { className: 'kb-btn primary', disabled: saving || !state.dirty, title: '⌘S / Ctrl+S', onClick: save }, tt('save')),
+     ),
+     h('p', { className: 'kb-schema-hint' }, h('b', null, tt('docEditHintBold')), tt('docEditHint')),
+     h('textarea', {
+-      className: 'kb-schema-ta', value: state.text, spellCheck: false, style: { minHeight: '58vh' },
++      className: 'kb-schema-ta', disabled: saving, value: state.text, spellCheck: false, style: { minHeight: '58vh' },
+       onChange: (e) => setState((s) => ({ ...s, text: e.target.value, dirty: true })),
+       onKeyDown: (e) => {
+         if ((e.metaKey || e.ctrlKey) && (e.key === 's' || e.key === 'S') && !(e.isComposing === true)) {
+           e.preventDefault()
+-          if (state.dirty) save()
++          if (state.dirty && !saving) save()
+         }
+       },
+     }),
+@@ -1235,9 +1360,9 @@ function TrashView(props) {
  
    const load = React.useCallback(() => {
      setState((s) => ({ ...s, status: 'loading' }))
@@ -1139,7 +1315,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..79a6eb619febba25d363b7fbf8f200e3
        .catch((e) => setState({ status: 'error', message: String((e && e.message) || e) }))
    }, [kb])
    React.useEffect(() => { load() }, [load])
-@@ -1245,8 +1343,8 @@ function TrashView(props) {
+@@ -1245,8 +1370,8 @@ function TrashView(props) {
    const act = async (kind, it) => {
      if (kind === 'purge' && !window.confirm(tt('trashPurgeConfirm', { name: it.rel }))) return
      try {
@@ -1150,7 +1326,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..79a6eb619febba25d363b7fbf8f200e3
        }))
        onHint(kind === 'restore' ? tt('trashRestoredHint', { rel: it.rel }) : tt('trashPurgedHint', { rel: it.rel }))
        if (onChanged) onChanged()
-@@ -1257,7 +1355,7 @@ function TrashView(props) {
+@@ -1257,7 +1382,7 @@ function TrashView(props) {
    const purgeAll = async () => {
      if (!window.confirm(tt('trashPurgeAllConfirm', { n: state.items.length }))) return
      try {
@@ -1159,7 +1335,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..79a6eb619febba25d363b7fbf8f200e3
          method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
        }))
        onHint(tt('trashPurgedAllHint', { n: state.items.length }))
-@@ -1275,6 +1373,7 @@ function TrashView(props) {
+@@ -1275,6 +1400,7 @@ function TrashView(props) {
        h('button', { className: 'kb-btn', onClick: load }, tt('refresh')),
        state.items.length ? h('button', { className: 'kb-btn danger', onClick: purgeAll }, tt('trashPurgeAllBtn')) : null,
      ),
@@ -1167,7 +1343,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..79a6eb619febba25d363b7fbf8f200e3
      state.items.length === 0 ? h('div', { className: 'kb-empty' }, tt('trashEmpty')) : null,
      state.items.map((it) => h('div', { key: it.entry, className: 'kb-docbar' },
        h('span', { className: 'kb-docpath', title: it.entry }, it.rel),
-@@ -1296,16 +1395,16 @@ function HistoryView(props) {
+@@ -1296,16 +1422,16 @@ function HistoryView(props) {
  
    const load = React.useCallback(() => {
      setState({ status: 'loading' })
@@ -1187,7 +1363,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..79a6eb619febba25d363b7fbf8f200e3
        setViewing({ ts, text: d.text })
      } catch (e) { onHint(tt('historyReadFail') + ((e && e.message) || e)) }
    }
-@@ -1313,9 +1412,9 @@ function HistoryView(props) {
+@@ -1313,9 +1439,9 @@ function HistoryView(props) {
    const restore = async (ts) => {
      if (!window.confirm(tt('historyRestoreConfirm', { rel, ts: ts.slice(0, 15) }))) return
      try {
@@ -1199,7 +1375,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..79a6eb619febba25d363b7fbf8f200e3
        }))
        onHint(tt('historyRestoredHint'))
        onRestored()
-@@ -1336,6 +1435,7 @@ function HistoryView(props) {
+@@ -1336,6 +1462,7 @@ function HistoryView(props) {
        h('button', { className: 'kb-btn', onClick: () => onNav({ kind: 'doc', rel }) }, tt('historyBack')),
        h('button', { className: 'kb-btn', onClick: load }, tt('refresh')),
      ),
@@ -1207,7 +1383,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..79a6eb619febba25d363b7fbf8f200e3
      state.items.length === 0 ? h('div', { className: 'kb-empty' }, tt('historyEmpty')) : null,
      viewing ? h('div', null,
        h('div', { className: 'kb-docbar' },
-@@ -1367,21 +1467,22 @@ function SearchView(props) {
+@@ -1367,21 +1494,22 @@ function SearchView(props) {
    React.useEffect(() => {
      let alive = true
      setState({ status: 'loading' })
@@ -1233,7 +1409,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..79a6eb619febba25d363b7fbf8f200e3
      hits.map((hit, i) => h('div', { className: 'kb-hit', key: i },
        h('button', { className: 'kb-hit-file', onClick: () => onNav({ kind: 'doc', rel: hit.rel }) }, '📄', hit.rel),
        h('button', { className: 'kb-item', style: { width: 'auto', display: 'inline-flex', marginLeft: 8, padding: '0 6px', fontSize: 11 }, onClick: () => onAt(hit.rel) }, '@'),
-@@ -1550,7 +1651,7 @@ function insertComposerText(composerScope, sessionId, input, text) {
+@@ -1550,7 +1678,7 @@ function insertComposerText(composerScope, sessionId, input, text) {
  let kbRootCache = null // { root, at }
  async function fetchKbRoot() {
    if (kbRootCache && Date.now() - kbRootCache.at < 60000) return kbRootCache.root
@@ -1242,7 +1418,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..79a6eb619febba25d363b7fbf8f200e3
    if (root) kbRootCache = { root, at: Date.now() }
    return root
  }
-@@ -1829,10 +1930,8 @@ function mountKbView(RDClient) {
+@@ -1829,10 +1957,8 @@ function mountKbView(RDClient) {
    }
    const waitObserver = new MutationObserver(tryPlace)
    waitObserver.observe(document.body, { childList: true, subtree: true })
@@ -1253,7 +1429,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..79a6eb619febba25d363b7fbf8f200e3
      waitObserver.disconnect()
      try { if (root) root.unmount() } catch {}
      try { if (container) container.remove() } catch {}
-@@ -1875,14 +1974,6 @@ html[data-dsh-kb-active] .dsh-kb-entry{background:var(--dsw-active,rgba(128,128,
+@@ -1875,14 +2001,6 @@ html[data-dsh-kb-active] .dsh-kb-entry{background:var(--dsw-active,rgba(128,128,
    }
    applyLabel()
    entry.addEventListener('click', () => { if (kbOpen) kbOpen() })
@@ -1268,7 +1444,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..79a6eb619febba25d363b7fbf8f200e3
    // 语言切换时刷新 DOM 入口文案：apply 里 ctx.locale.subscribe(notifyLocale) → localeListeners 回调 applyLabel
    localeListeners.add(applyLabel)
    let root
-@@ -1901,10 +1992,8 @@ html[data-dsh-kb-active] .dsh-kb-entry{background:var(--dsw-active,rgba(128,128,
+@@ -1901,10 +2019,8 @@ html[data-dsh-kb-active] .dsh-kb-entry{background:var(--dsw-active,rgba(128,128,
    }
    const waitObserver = new MutationObserver(() => tryPlace())
    waitObserver.observe(document.body, { childList: true, subtree: true })
@@ -1279,7 +1455,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..79a6eb619febba25d363b7fbf8f200e3
      waitObserver.disconnect()
      rootObserver.disconnect()
      localeListeners.delete(applyLabel)
-@@ -2061,27 +2150,32 @@ function KbPage() {
+@@ -2061,27 +2177,32 @@ function KbPage() {
    const [query, setQuery] = React.useState('')
    const [error, setError] = React.useState(null)
    const [toast, setToast] = React.useState(null)
@@ -1317,7 +1493,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..79a6eb619febba25d363b7fbf8f200e3
  
    const queueAction = async (op, body) => {
      try {
-@@ -2101,12 +2195,12 @@ function KbPage() {
+@@ -2101,12 +2222,12 @@ function KbPage() {
      setError(null)
      fetch(`${API}/status?kb=${encodeURIComponent(kbId)}`)
        .then(readJson)
@@ -1332,7 +1508,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..79a6eb619febba25d363b7fbf8f200e3
    }, [open, kbId])
    React.useEffect(() => { activeKbId = kbId }, [kbId])
  
-@@ -2122,7 +2216,8 @@ function KbPage() {
+@@ -2122,7 +2243,8 @@ function KbPage() {
  
    const showHint = (msg) => {
      setToast(msg)
@@ -1342,7 +1518,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..79a6eb619febba25d363b7fbf8f200e3
    }
  
    const atRel = (rel) => {
-@@ -2160,23 +2255,16 @@ function KbPage() {
+@@ -2160,23 +2282,16 @@ function KbPage() {
    }
  
    // 页面反馈:记录进本库 wiki/meta/feedback.md;勾选自动处理时由后台会话执行,执行器缺席降级为写入输入框
@@ -1372,7 +1548,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..79a6eb619febba25d363b7fbf8f200e3
    }
  
    const upload = async (dir, files) => {
-@@ -2206,7 +2294,7 @@ function KbPage() {
+@@ -2206,7 +2321,7 @@ function KbPage() {
      try {
        await readJson(await fetch(`${API}/kb/delete`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: k.id }) }))
        fetchKbs(true).then((l) => setKbs(l || []))
@@ -1381,7 +1557,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..79a6eb619febba25d363b7fbf8f200e3
        setReloadTick((tk) => tk + 1)
        showHint(tt('toastDelDone', { name: k.name }))
      } catch (e) { showHint(tt('toastDelFail') + ((e && e.message) || e)) }
-@@ -2270,9 +2358,9 @@ function KbPage() {
+@@ -2270,9 +2385,9 @@ function KbPage() {
      if (n.kind === 'search') setQuery(n.q)
    }
  
@@ -1393,7 +1569,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..79a6eb619febba25d363b7fbf8f200e3
        showHint(tt('deletedHint'))
        setReloadTick((tk) => tk + 1)
        setNav({ kind: 'doc', rel: 'index.md' })
-@@ -2314,6 +2402,8 @@ function KbPage() {
+@@ -2314,6 +2429,8 @@ function KbPage() {
          }),
          h('button', { className: 'kb-btn', title: tt('askAiTitle'), onClick: askAi }, tt('askAiBtn')),
          h('span', { className: 'kb-root', title: status && status.root }, status && status.root ? status.root : ''),
@@ -1402,7 +1578,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..79a6eb619febba25d363b7fbf8f200e3
          queueBtn,
          h('label', { className: 'kb-btn primary', style: { cursor: 'pointer' }, title: tt('uploadTitle') },
            tt('uploadBtn'),
-@@ -2322,7 +2412,7 @@ function KbPage() {
+@@ -2322,7 +2439,7 @@ function KbPage() {
              onChange: (e) => { const fs = Array.from(e.target.files || []); e.target.value = ''; if (fs.length) upload(uploadTargetDir(), fs) },
            }),
          ),
@@ -1411,7 +1587,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..79a6eb619febba25d363b7fbf8f200e3
          h('button', { className: 'kb-btn', onClick: () => setOpen(false) }, tt('close')),
        ),
        h('div', { className: 'kb-body' },
-@@ -2330,26 +2420,25 @@ function KbPage() {
+@@ -2330,26 +2447,25 @@ function KbPage() {
            h('div', { className: 'kb-kbrow' },
              h('select', {
                className: 'kb-kbsel', value: kbs ? kbId : '', title: tt('switchKb'), 'aria-label': tt('switchKbAria'),
@@ -1443,7 +1619,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..79a6eb619febba25d363b7fbf8f200e3
            !error && nav.kind === 'history' && h(HistoryView, { rel: nav.rel, kb: kbId, onNav, onHint: showHint, onRestored: () => setReloadTick((tk) => tk + 1) }),
            !error && nav.kind === 'schema-edit' && h(SchemaEditor, {
              kb: kbId, kbName: curKb && curKb.name, onHint: showHint,
-@@ -2364,8 +2453,8 @@ function KbPage() {
+@@ -2364,8 +2480,8 @@ function KbPage() {
  
            !error && nav.kind === 'trash' && h(TrashView, {
              kb: kbId, onNav, onHint: showHint, onChanged: () => setReloadTick((tk) => tk + 1),
@@ -1454,7 +1630,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..79a6eb619febba25d363b7fbf8f200e3
          ),
        ),
      ),
-@@ -2419,7 +2508,7 @@ module.exports = {
+@@ -2419,7 +2535,7 @@ module.exports = {
            // 语言切换由 locale 服务回调 notifyLocale：自增 localeVersion（驱动 useT/useSyncExternalStore 重渲染）
            // + 通知 localeListeners（DOM 入口 applyLabel 等）。必须以方法调用 ctx.locale.subscribe(fn) 触发，
            // 裸赋值 localeSubscribe = ctx.locale.subscribe 会丢 this、回调时 this.listeners 抛 TypeError（0.7.7 回归）。
@@ -1463,7 +1639,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..79a6eb619febba25d363b7fbf8f200e3
            // 立即通知一次：让已挂载的 DOM 入口和 CSS 变量用 bound（而非兜底词典）刷新
            notifyLocale()
          }
-@@ -2446,20 +2535,6 @@ module.exports = {
+@@ -2446,20 +2562,6 @@ module.exports = {
        }
      } catch (e) { console.error('[dsh-kb] sidebar entry:', e) }
  

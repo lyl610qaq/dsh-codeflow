@@ -10,6 +10,8 @@
 
 **Spec:** [接入设计](../specs/2026-11-27-dsh-kb-integration-design.md)。先读设计及本计划。这里给出的新增接口、配置默认值和任务顺序属于实施决定。
 
+**实施记录（2026-11-28）：** 任务 1–9 的本地实现与回归已落地，实际证据见 [验证记录](../../verification/dsh-kb.md)。逐步清单保留规划时的命令与拟定接口；实际实现复用 Task 调度和单一 provider，没有建立独立 WikiJob、compiler 或 history 服务。代码与审查修复分两次提交。原生桌面完整交互矩阵、一次性真实 GitHub 仓库与真实模型/嵌入、人工合并后的闭环仍待部署验证，不能勾作整条闭环验收完成。
+
 ## Global Constraints
 
 - 工作目录为 `C:/Users/13211/Desktop/myproject/dsh-plugin/lylflow`，本文命令均在此运行，除非另有说明。

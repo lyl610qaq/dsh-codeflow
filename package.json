@@ -24,7 +24,7 @@
     }
   },
   "scripts": {
-    "build": "tsc && node scripts/build-kb-client.mjs",
+    "build": "node scripts/clean-build.mjs && tsc && node scripts/build-kb-client.mjs",
     "typecheck": "tsc --noEmit",
     "check:kb-client": "node scripts/verify-kb-client.mjs",
     "test": "pnpm run build && vitest run"
@@ -94,5 +94,55 @@
     "THIRD-PARTY-LICENSES.txt",
     "docs/upgrade-guide",
     "docs/verification"
-  ]
+  ],
+  "peerDependenciesMeta": {
+    "@deepseek-ai/cordis": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-agent": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-commands": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-credentials": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-error": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-experimental-worktree": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-host-webserver": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-sandbox": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-sandbox-policy": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-session": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-storage": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-subagent": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-subprocess": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-tools": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-agent-preset-registry": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-client-connection": {
+      "optional": true
+    }
+  }
 }

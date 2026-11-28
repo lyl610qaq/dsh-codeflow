@@ -1,0 +1,2 @@
+# Unified patch context preserves an empty source line as one space.
+patches/*.patch whitespace=-blank-at-eol

@@ -3,6 +3,7 @@ import { z } from 'zod'
 import type { SqliteStore } from '../sqlite-store.ts'
 import type { WikiPage } from './provider.ts'
 import { LylflowError } from '../error.ts'
+import { setImmediate } from 'node:timers/promises'
 function norm(vector: number[]) {
   let value = 0
   for (const item of vector) value = Math.hypot(value, item)
@@ -153,6 +154,7 @@ export class WikiIndex {
         hits.sort((a, b) => b.score - a.score)
         if (hits.length > this.limits.topK) hits.pop()
       }
+      await setImmediate(undefined, { signal })
     }
     const results: WikiPage[] = []
     let bytes = 0

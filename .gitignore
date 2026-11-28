@@ -2,3 +2,4 @@ node_modules/
 lib/
 .execution/
 *.sqlite*
+artifacts/

@@ -512,12 +512,43 @@ export function createStages(
           wiki.catalog,
           store,
           config.wikiLimits.scanFilesPerBatch,
+          config.wikiLimits.scanBytesPerBatch,
         ).apply(z.string().parse(task.evidence.wikiMigration), signal)
         return result.state === 'completed'
           ? { kind: 'advance', evidence: { pages: [] } }
           : { kind: 'waiting' }
       }
       if (task.evidence.wikiSource) {
+        if (task.evidence.wikiResolution) {
+          const resolution = z
+            .object({
+              id: z.string(),
+              digest: z.string(),
+              generation: z.number(),
+            })
+            .parse(task.evidence.wikiResolution)
+          if (
+            !resolution.id.startsWith(
+              'projects/repo-' + task.target.repoId + '/',
+            )
+          )
+            throw new LylflowError(
+              'PROJECT',
+              'Conflict decision belongs to another project',
+            )
+          const current = await wiki.read(resolution.id)
+          if (
+            current?.digest !== resolution.digest ||
+            store.get('wiki-generations', resolution.id, z.number()) !==
+              resolution.generation
+          )
+            return {
+              kind: 'blocked',
+              error:
+                'Accepted page changed before knowledge indexing. Review the current revision.',
+            }
+          return { kind: 'advance', evidence: { pages: [resolution.id] } }
+        }
         const source = WikiSource.parse(task.evidence.wikiSource)
         if (!wiki.catalog)
           throw new LylflowError('PROJECT', 'Project catalog is unavailable')

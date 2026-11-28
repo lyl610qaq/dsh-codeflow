@@ -32,6 +32,7 @@ import { IndexJobs } from './wiki/index-jobs.ts'
 import { createKbApi } from './wiki/kb-api.ts'
 import { createWikiAccess } from './wiki/kb-access.ts'
 import { Migration } from './wiki/migration.ts'
+import { WikiOperations } from './wiki/operations.ts'
 import { z } from 'zod'
 import { writeFile } from 'node:fs/promises'
 import { LylflowError } from './error.ts'
@@ -108,6 +109,8 @@ export async function apply(ctx: Context, input: PluginConfig) {
     config.limits.sqliteCacheKiB,
   )
   cleanups.push(() => store.close())
+  const managementOperations = new WikiOperations()
+  cleanups.push(() => managementOperations.close())
   const catalog = new ProjectCatalog(config.dataRoot, config.wikiRoot, store)
   const wiki = new Wiki(
     config.wikiRoot,
@@ -205,6 +208,7 @@ export async function apply(ctx: Context, input: PluginConfig) {
     catalog,
     store,
     config.wikiLimits.scanFilesPerBatch,
+    config.wikiLimits.scanBytesPerBatch,
   )
   async function initialize(repoId: string) {
     await catalog.writable(repoId)
@@ -255,7 +259,9 @@ export async function apply(ctx: Context, input: PluginConfig) {
             )
           if (!flag)
             return JSON.stringify(
-              await migration.plan(repo.repoId, new AbortController().signal),
+              await managementOperations.run((signal) =>
+                migration.plan(repo.repoId, signal),
+              ),
             )
           const runId = store.get('migration-latest', repo.repoId, z.string())
           if (!runId)
@@ -343,10 +349,14 @@ export async function apply(ctx: Context, input: PluginConfig) {
       agent.ctx.get('commands')!.register({
         name: definition.name,
         description: definition.description,
-        handler: async (invocation) => ({
-          kind: 'success',
-          text: await definition.handler(invocation.rawInput),
-        }),
+        handler: (invocation) =>
+          managementOperations.run(async (signal) => {
+            signal.throwIfAborted()
+            return {
+              kind: 'success' as const,
+              text: await definition.handler(invocation.rawInput),
+            }
+          }),
       }),
     )
     commandDisposers.set(agent.id, registered)
@@ -496,6 +506,7 @@ export async function apply(ctx: Context, input: PluginConfig) {
   cleanups.push(async () => {
     closing = true
     stopManagement?.()
+    await managementOperations.close()
     intake.close()
     route()
     for (const request of requests) request.destroy()
