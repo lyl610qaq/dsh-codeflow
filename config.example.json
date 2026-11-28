@@ -71,12 +71,33 @@
     "topK": 4,
     "sqliteCacheKiB": 4096
   },
-  "agentPreset": "lylflow",
+  "agentPreset": "standard",
   "implementationTools": [
-    "bash",
-    "read_file",
-    "write_file",
-    "edit_file"
+    "pwsh",
+    "read",
+    "write",
+    "edit"
   ],
-  "exclusiveWiki": false
+  "exclusiveWiki": true,
+  "wikiWeb": {
+    "access": "local-owner",
+    "singleOwner": true
+  },
+  "wikiLimits": {
+    "requests": 8,
+    "inflightBytes": 2097152,
+    "requestBytes": 262144,
+    "queuedWritesPerProject": 16,
+    "queuedJobs": 256,
+    "historyVersions": 50,
+    "scanFilesPerBatch": 32,
+    "scanBytesPerBatch": 1048576,
+    "operationTimeoutMs": 30000,
+    "allowedUploadExtensions": [
+      ".md",
+      ".txt",
+      ".json",
+      ".log"
+    ]
+  }
 }

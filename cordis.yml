@@ -4,5 +4,5 @@
       config:
         retainOnArchive: true
     - id: lylflow
-      name: dsh-lylflow/lib/index.js
+      name: dsh-lylflow
       config: {}

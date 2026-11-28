@@ -1,6 +1,8 @@
 /** Bounded durable stage execution with quiescent shutdown. */
 import type { Task, State } from './store.ts'
 import type { SqliteStore } from './sqlite-store.ts'
+import { z } from 'zod'
+import { LylflowError } from './error.ts'
 export type Outcome =
   | { kind: 'advance'; evidence?: Record<string, unknown> }
   | { kind: 'waiting' }
@@ -23,13 +25,20 @@ export function createRunner(
   store: SqliteStore,
   stages: Stages,
   limits: { maxStages: number; pollMs: number; repairLimit: number },
+  background?: { runNext(signal: AbortSignal): Promise<boolean> },
 ) {
   const active = new Map<string, Promise<void>>()
+  const taskControllers = new Map<string, AbortController>()
+  const cancelling = new Set<string>()
   const controller = new AbortController()
   let closed = false
   let scheduled = false
   let fatal: unknown
+  let preferBackground = false
   async function run(id: string) {
+    const taskController = new AbortController()
+    taskControllers.set(id, taskController)
+    const signal = AbortSignal.any([controller.signal, taskController.signal])
     let task = store.task(id)!
     try {
       if (task.state === 'queued') {
@@ -41,8 +50,8 @@ export function createRunner(
       }
       const stage = stages[task.state]
       if (!stage) throw new Error('Missing stage: ' + task.state)
-      const outcome = await stage(task, controller.signal)
-      controller.signal.throwIfAborted()
+      const outcome = await stage(task, signal)
+      signal.throwIfAborted()
       const base = { ...task, revision: task.revision + 1 }
       switch (outcome.kind) {
         case 'advance':
@@ -95,13 +104,16 @@ export function createRunner(
           store.save({ ...base, state: 'cancelled' }, task.revision)
       }
     } catch (error) {
-      if (!controller.signal.aborted) {
-        const retry = task.attempts < limits.repairLimit
+      if (!signal.aborted) {
+        const migrationRequired =
+          error instanceof LylflowError &&
+          error.code === 'LYLFLOW_WIKI_MIGRATION_REQUIRED'
+        const retry = !migrationRequired && task.attempts < limits.repairLimit
         store.save(
           {
             ...task,
             revision: task.revision + 1,
-            attempts: task.attempts + 1,
+            attempts: task.attempts + (migrationRequired ? 0 : 1),
             state: retry ? task.state : 'blocked',
             resumeAt: task.state,
             error: error instanceof Error ? error.message : String(error),
@@ -119,15 +131,39 @@ export function createRunner(
       scheduled = false
       if (closed) return
       const ids = store.pendingIds(limits.maxStages + active.size)
+      if (
+        background &&
+        !active.has('wiki-background') &&
+        (preferBackground || !ids.length) &&
+        active.size < limits.maxStages
+      ) {
+        preferBackground = false
+        let progressed = false
+        const promise = background
+          .runNext(controller.signal)
+          .then((value) => {
+            progressed = value
+          })
+          .catch((error) => {
+            if (!controller.signal.aborted) fatal = error
+          })
+          .finally(() => {
+            active.delete('wiki-background')
+            if (progressed) wake()
+          })
+        active.set('wiki-background', promise)
+      }
       for (const id of ids) {
         if (active.size >= limits.maxStages) break
-        if (active.has(id)) continue
+        if (active.has(id) || cancelling.has(id)) continue
+        preferBackground = true
         const promise = run(id)
           .catch((error) => {
             fatal = error
           })
           .finally(() => {
             active.delete(id)
+            taskControllers.delete(id)
             wake()
           })
         active.set(id, promise)
@@ -149,6 +185,15 @@ export function createRunner(
     retry(id: string) {
       if (active.has(id)) throw new Error('Task is still active')
       const task = store.task(id)
+      if (task?.evidence.wikiConflict) {
+        const candidate = store.get(
+          'conflicts:' + task.target.repoId,
+          String(task.evidence.wikiConflict),
+          z.object({ state: z.string() }),
+        )
+        if (candidate?.state === 'pending')
+          throw new Error('Resolve the Wiki conflict before retrying')
+      }
       if (task?.evidence.quarantined)
         throw new Error(
           'Checkout is quarantined; inspect surviving processes before manual recovery',
@@ -166,6 +211,30 @@ export function createRunner(
         task.revision,
       )
       wake()
+    },
+    async cancel(id: string, paused: boolean) {
+      if (cancelling.has(id))
+        throw new Error('Task cancellation is already in progress')
+      cancelling.add(id)
+      try {
+        taskControllers.get(id)?.abort()
+        await active.get(id)
+        const task = store.task(id)
+        if (!task || ['completed', 'cancelled'].includes(task.state)) return
+        store.save(
+          {
+            ...task,
+            state: paused ? 'blocked' : 'cancelled',
+            resumeAt: task.state,
+            error: paused ? 'Paused by operator' : 'Cancelled by operator',
+            revision: task.revision + 1,
+          },
+          task.revision,
+        )
+      } finally {
+        cancelling.delete(id)
+        wake()
+      }
     },
     async close() {
       closed = true

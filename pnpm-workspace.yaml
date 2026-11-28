@@ -1,0 +1,2 @@
+patchedDependencies:
+  '@weibaohui/dsh-kb@0.7.19': patches/@weibaohui__dsh-kb@0.7.19.patch

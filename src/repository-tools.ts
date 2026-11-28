@@ -25,7 +25,13 @@ export function registerRepositoryTools(
             kind === 'structure'
               ? 'Read bounded package structure, entries and nearby source paths in the assigned checkout.'
               : 'Read applicable repository instructions and cited nearby implementation and test examples. Follow the explicit rules and existing coding conventions.',
-          parameters: { path: { type: 'string', optional: true } },
+          parameters: {
+            path: {
+              type: 'string',
+              description:
+                'Project-relative path. Omission selects the checkout root.',
+            },
+          },
           output: {
             schema: { type: 'string' },
             render: (_args, value) => [{ type: 'text', text: value }],

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import { SqliteStore } from '../src/sqlite-store.ts'
-import { Wiki } from '../src/wiki/eli.ts'
+import { Wiki } from '../src/wiki/provider.ts'
 test('cold startup stays within a fixed heap while historical payload exceeds it', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'lylflow-memory-'))
   try {
@@ -46,6 +46,7 @@ test('cold startup stays within a fixed heap while historical payload exceeds it
       id: 'projects/repo-44/sources/a',
       digest: (await wiki.read('projects/repo-44/sources/a'))!.digest,
       model: 'test',
+      generation: 1,
       vector: [1, 0],
     })
     store.close()
@@ -55,7 +56,7 @@ test('cold startup stays within a fixed heap while historical payload exceeds it
       JSON.stringify(url) +
       ';import {Wiki} from ' +
       JSON.stringify(
-        pathToFileURL(join(process.cwd(), 'lib/wiki/eli.js')).href,
+        pathToFileURL(join(process.cwd(), 'lib/wiki/provider.js')).href,
       ) +
       ';import {WikiIndex} from ' +
       JSON.stringify(

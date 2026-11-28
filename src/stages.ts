@@ -4,7 +4,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
 import '@deepseek-ai/dsh-experimental-worktree'
 import { randomUUID } from 'node:crypto'
-import { stat, realpath } from 'node:fs/promises'
+import { stat, realpath, open } from 'node:fs/promises'
 import type { ObjectJsonSchema } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
 import type { Config } from './config.ts'
@@ -18,16 +18,19 @@ import { commandPort } from './subprocess.ts'
 import { runChild } from './dsh-agents.ts'
 import {
   profileDigest,
-  runRepositoryChecks,
+  verifyCandidate,
   verificationAllowsPublish,
 } from './verify.ts'
 import { LylflowError } from './error.ts'
-import type { Wiki } from './wiki/eli.ts'
+import type { Wiki } from './wiki/provider.ts'
 import type { WikiIndex } from './wiki/vector-index.ts'
 import { archive, projectRules } from './wiki/project.ts'
 import { digest } from './ids.ts'
 import { readMergeEvidence } from './github/merge-evidence.ts'
-import { pushCandidate } from './github/transport.ts'
+import { pushCandidate, fetchBase } from './github/transport.ts'
+import { WikiSource } from './wiki/kb-tasks.ts'
+import { resolveProjectPath } from './wiki/layout.ts'
+import { Migration } from './wiki/migration.ts'
 
 const Plan = z.object({
   kind: z.enum(['planned', 'clarification']),
@@ -90,6 +93,9 @@ export function createStages(
     const handle = await ctx.agents.create({
       sessionId: SessionId(randomUUID()),
       meta: { cwd: repo(task).localPath, agentPreset: config.agentPreset },
+      setup: async (agentCtx) => {
+        await ctx.get('agentPresets')!.mount(agentCtx, config.agentPreset)
+      },
       signal,
     })
     setSandboxMode(handle.agent.session, 'workspace-write')
@@ -104,6 +110,7 @@ export function createStages(
     prompt: string,
     signal: AbortSignal,
   ) {
+    if (wiki.catalog) await wiki.catalog.writable(task.target.repoId)
     const handle = await parent(task, signal)
     try {
       let worktree
@@ -158,10 +165,34 @@ export function createStages(
           )
       } else {
         const git = await gitFor(task)
-        const base = await git.run(
-          ['rev-parse', task.target.branch + '^{commit}'],
-          signal,
-        )
+        let base: string
+        if (typeof task.evidence.baseSha === 'string') {
+          base = task.evidence.baseSha
+          try {
+            await git.run(['cat-file', '-e', base + '^{commit}'], signal)
+          } catch (error) {
+            signal.throwIfAborted()
+            await fetchBase(
+              port,
+              config,
+              repo(task),
+              task.id,
+              token,
+              signal,
+              base,
+            )
+          }
+        } else {
+          base = await fetchBase(
+            port,
+            config,
+            repo(task),
+            task.id,
+            token,
+            signal,
+          )
+          checkpoint(task, { baseSha: base })
+        }
         worktree = await ctx.worktrees.create(
           handle.agent,
           { name: 'lylflow/' + task.id.slice(0, 24), from: base },
@@ -210,9 +241,14 @@ export function createStages(
     path: string,
     signal: AbortSignal,
   ) {
-    const rules = await projectRules(config.dataRoot, task.target.repoId)
+    if (wiki.catalog) await wiki.catalog.writable(task.target.repoId)
+    const rules = await projectRules(
+      config.wikiRoot,
+      task.target.repoId,
+      config.limits.contextBytes,
+    )
     await archive(
-      config.dataRoot,
+      config.wikiRoot,
       task.target.repoId,
       'rules/' + digest(rules) + '.md',
       rules,
@@ -232,12 +268,11 @@ export function createStages(
     if (cache?.inputDigest === inputDigest && cache.written) {
       const current = await wiki.read(id)
       if (current?.digest === cache.written) return id
-      throw new LylflowError(
-        'WIKI_CONFLICT',
-        'Imported page was edited; preserve it before retry',
-      )
     }
-    let candidate = cache?.inputDigest === inputDigest ? cache : undefined
+    let candidate =
+      cache?.inputDigest === inputDigest
+        ? { ...cache, expected: cache.written ?? cache.expected }
+        : undefined
     if (!candidate) {
       const expected = store.get('managed-pages', id, z.string())
       const handle = await parent(task, signal)
@@ -278,15 +313,29 @@ export function createStages(
       candidate.expected,
       task.input.title,
       candidate.summary + '\n\nSource ' + source,
+      digest(JSON.stringify([id, candidate.inputDigest])),
+      undefined,
+      false,
+      signal,
     )
-    if (result.kind === 'conflict')
+    if (result.kind === 'conflict') {
+      wiki.linkConflict(task.target.repoId, result.candidateId, task.id)
+      checkpoint(task, { wikiConflict: result.candidateId })
       throw new LylflowError(
         'WIKI_CONFLICT',
         'Page conflict candidate ' + result.candidateId,
       )
+    }
     store.transaction(() => {
       store.put('managed-pages', id, result.digest)
       store.put('compilations', id, { ...candidate, written: result.digest })
+      store.put('page-evidence', id, {
+        source,
+        sourceDigest: digest(body),
+        merge: task.evidence.merge,
+        prNumber: task.evidence.prNumber,
+        verification: task.evidence.verification,
+      })
     })
     return id
   }
@@ -294,7 +343,7 @@ export function createStages(
   return {
     async planning(task, signal) {
       await archive(
-        config.dataRoot,
+        config.wikiRoot,
         task.target.repoId,
         'requirements/' + task.id + '/' + digest(task.input.revision) + '.json',
         JSON.stringify(task.input),
@@ -338,33 +387,21 @@ export function createStages(
         (await git.run(['rev-parse', 'HEAD'], signal)) !== commit
       )
         return { kind: 'blocked', error: 'Candidate checkout changed' }
-      let checks
       try {
-        checks = await runRepositoryChecks(
+        return await verifyCandidate(
           port,
           tree.path,
+          commit,
           repo(task).checks,
           signal,
         )
       } catch (error) {
-        checkpoint(task, { quarantined: true })
+        if (
+          error instanceof LylflowError &&
+          error.code === 'LYLFLOW_PROCESS_RETAINED'
+        )
+          checkpoint(task, { quarantined: true })
         throw error
-      }
-      if ((await git.run(['rev-parse', 'HEAD'], signal)) !== commit)
-        return { kind: 'blocked', error: 'Checks changed candidate HEAD' }
-      if (!(await git.clean(signal)))
-        return { kind: 'blocked', error: 'Checks modified tracked files' }
-      if (checks.compile.status !== 'passed' || checks.unit.status !== 'passed')
-        return { kind: 'blocked', error: JSON.stringify(checks) }
-      return {
-        kind: 'advance',
-        evidence: {
-          verification: {
-            ...checks,
-            commit,
-            profileDigest: profileDigest(repo(task).checks),
-          },
-        },
       }
     },
     async publishing(task, signal) {
@@ -387,6 +424,8 @@ export function createStages(
         branch: task.target.branch,
         head,
         commit,
+        verifiedHeadSha: commit,
+        profileDigest: profileDigest(repo(task).checks),
       }
       store.put('branch-intents', task.target.repoId + '/' + head, intent)
       const pr = await publishDraft(
@@ -396,6 +435,7 @@ export function createStages(
         {
           ...task.target,
           head,
+          verifiedHeadSha: commit,
           title: task.input.title,
           body: 'Implements ' + task.input.sourceUrl,
         },
@@ -410,7 +450,12 @@ export function createStages(
           '/repos/' + task.target.repository + '/pulls/' + prNumber,
           signal,
         ),
-        { ...task.target, head: z.string().parse(task.evidence.head) },
+        {
+          ...task.target,
+          head: z.string().parse(task.evidence.head),
+          verifiedHeadSha: z.string().parse(task.evidence.commit),
+          prNumber,
+        },
       )
       if (pr.state !== 'closed') return { kind: 'waiting' }
       if (!pr.merged) return { kind: 'cancelled' }
@@ -427,9 +472,27 @@ export function createStages(
         config.limits.contextBytes,
         signal,
       )
-      const evidence = { prNumber, merge, files }
+      if (
+        !verificationAllowsPublish(
+          task.evidence.verification,
+          z.string().parse(task.evidence.commit),
+          repo(task).checks,
+        )
+      )
+        return {
+          kind: 'blocked',
+          error:
+            'Missing independent candidate verification. Revalidate the recorded commit.',
+        }
+      const evidence = {
+        prNumber,
+        merge,
+        files,
+        verifiedHeadSha: task.evidence.commit,
+        verification: task.evidence.verification,
+      }
       await archive(
-        config.dataRoot,
+        config.wikiRoot,
         task.target.repoId,
         'merges/' + prNumber + '/' + merge + '/evidence.json',
         JSON.stringify(evidence),
@@ -438,15 +501,97 @@ export function createStages(
       return { kind: 'advance', evidence }
     },
     async writing_wiki(task, signal) {
+      if (wiki.catalog)
+        await wiki.catalog.writable(task.target.repoId).catch((error) => {
+          if (!task.evidence.wikiMigration) throw error
+        })
+      if (task.evidence.wikiMigration) {
+        if (!wiki.catalog)
+          throw new LylflowError('MIGRATION', 'Project catalog is unavailable')
+        const result = await new Migration(
+          wiki.catalog,
+          store,
+          config.wikiLimits.scanFilesPerBatch,
+        ).apply(z.string().parse(task.evidence.wikiMigration), signal)
+        return result.state === 'completed'
+          ? { kind: 'advance', evidence: { pages: [] } }
+          : { kind: 'waiting' }
+      }
+      if (task.evidence.wikiSource) {
+        const source = WikiSource.parse(task.evidence.wikiSource)
+        if (!wiki.catalog)
+          throw new LylflowError('PROJECT', 'Project catalog is unavailable')
+        const layout = await wiki.catalog.writable(task.target.repoId)
+        const path = await resolveProjectPath(layout, 'raw', source.rawPath)
+        const file = await open(path, 'r')
+        let text: string
+        try {
+          const buffer = Buffer.alloc(config.limits.wikiBytes + 1)
+          const result = await file.read(buffer, 0, buffer.length, 0)
+          if (result.bytesRead > config.limits.wikiBytes)
+            throw new LylflowError(
+              'LIMIT',
+              'Wiki source exceeds the compilation limit',
+            )
+          text = new TextDecoder('utf-8', { fatal: true }).decode(
+            buffer.subarray(0, result.bytesRead),
+          )
+        } finally {
+          await file.close()
+        }
+        if (digest(text) !== source.sourceDigest)
+          throw new LylflowError('SOURCE_CONFLICT', 'Archived source changed')
+        let relative = 'sources/' + source.sourceDigest
+        if (source.kind === 'feedback') {
+          if (
+            !source.pageId?.startsWith(
+              'projects/repo-' + task.target.repoId + '/',
+            )
+          )
+            throw new LylflowError(
+              'PROJECT',
+              'Feedback page belongs to another project',
+            )
+          const current = await wiki.read(source.pageId)
+          if (!current || current.digest !== source.expectedDigest)
+            return {
+              kind: 'blocked',
+              error:
+                'Feedback page revision changed. Review the feedback against its current content.',
+            }
+          const evidence = store.get(
+            'page-evidence',
+            source.pageId,
+            z.record(z.string(), z.unknown()),
+          )
+          if (!evidence)
+            return {
+              kind: 'blocked',
+              error: 'Feedback requires a page with recorded source evidence',
+            }
+          relative = source.pageId.split('/').slice(2).join('/')
+          text = JSON.stringify({ current, feedback: text, evidence })
+        }
+        const id = await writePage(
+          task,
+          'raw/' + source.rawPath,
+          text,
+          relative,
+          signal,
+        )
+        return { kind: 'advance', evidence: { pages: [id] } }
+      }
       const git = await gitFor(task)
       if (task.evidence.wikiInit) {
+        await projectRules(
+          config.wikiRoot,
+          task.target.repoId,
+          config.limits.contextBytes,
+        )
         const commit =
           typeof task.evidence.importCommit === 'string'
             ? task.evidence.importCommit
-            : await git.run(
-                ['rev-parse', task.target.branch + '^{commit}'],
-                signal,
-              )
+            : await fetchBase(port, config, repo(task), task.id, token, signal)
         checkpoint(task, { importCommit: commit })
         const pages = z.array(z.string()).parse(task.evidence.pages ?? [])
         for (const path of repo(task).documents.slice(pages.length)) {
@@ -462,7 +607,7 @@ export function createStages(
             )
           const body = await git.raw(['show', commit + ':' + path], signal)
           await archive(
-            config.dataRoot,
+            config.wikiRoot,
             task.target.repoId,
             'repository/' + commit + '/' + path,
             body,
@@ -495,9 +640,33 @@ export function createStages(
       return { kind: 'advance', evidence: { pages: [id] } }
     },
     async indexing(task, signal) {
-      for (const id of z.array(z.string()).parse(task.evidence.pages))
-        if (!(await index.index(task.target.repoId, id, signal)))
+      signal.throwIfAborted()
+      for (const id of z.array(z.string()).parse(task.evidence.pages)) {
+        if (store.get('wiki-index', id, z.unknown())) return { kind: 'waiting' }
+        const page = await wiki.read(id)
+        const vector = store.get(
+          'vectors:' + task.target.repoId,
+          id,
+          z.object({
+            digest: z.string(),
+            model: z.string(),
+            generation: z.number().default(0),
+          }),
+        )
+        const metadata = store.get(
+          'pages:' + task.target.repoId,
+          id,
+          z.object({ generation: z.number().default(0) }),
+        )
+        if (
+          !page ||
+          !vector ||
+          vector.digest !== page.digest ||
+          vector.model !== config.embedding.model ||
+          vector.generation !== metadata?.generation
+        )
           return { kind: 'waiting' }
+      }
       return { kind: 'advance' }
     },
   }

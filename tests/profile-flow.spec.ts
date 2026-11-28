@@ -15,6 +15,7 @@ test('the mounted Host acknowledges signed HTTP intake after persistence and unm
   const ctx = new Context()
   let route: WebRoute | undefined
   ctx.provide('webServer', {
+    host: '127.0.0.1',
     register(value: WebRoute) {
       route = value
       return () => {
@@ -36,6 +37,11 @@ test('the mounted Host acknowledges signed HTTP intake after persistence and unm
     },
   } as never)
   ctx.provide('commands', {} as never)
+  ctx.provide('agentPresets', {
+    async resolve() {
+      return { id: 'standard' }
+    },
+  } as never)
   ctx.provide('subagents', {} as never)
   ctx.provide('worktrees', {} as never)
   ctx.provide('subprocess', {} as never)

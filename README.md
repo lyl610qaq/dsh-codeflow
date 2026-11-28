@@ -1,87 +1,89 @@
 # Lylflow
 
-Lylflow 是 DSH 的独立 Cordis Host 插件。它从签名 GitHub Issue 事件登记需求，由 DSH 子 agent 拆分和实现，编译、单测通过后创建草稿 PR，确认人工合并后将知识写入按项目划分的 Wiki 和 SQLite 向量索引。
+Lylflow 0.2.0 接收签名需求事件，按仓库检索知识，由子 agent 拆分和实现，在候选 SHA 的独立检出中编译和运行单测，通过后创建草稿 PR；确认人工合并后归档证据、更新项目 Wiki 和 SQLite 向量索引。下一条需求使用远端最新代码和已合入知识。
 
-插件源码位于本目录，DSH checkout 位于相邻的 `../../dsh-multiagent/deepseek-harness`。开发依赖通过本地链接使用 DSH 0.2.3-alpha.2 和 Cordis 4.2.0-alpha.1。插件 0.1.1 同时支持桌面版 DSH 0.2.2-rc.5、Cordis 4.1.0 和其内置 Node 24.21.0。兼容范围仅包含这两个已核对的 DSH 版本。
+知识界面来自固定的 `@weibaohui/dsh-kb@0.7.19`，项目 API 和持久化由 Lylflow 提供。勿同时启用独立 dsh-kb Host 或旧 Eli 服务。支持 DSH `0.2.2-rc.5` / `0.2.3-alpha.2`、Cordis `4.1.0` / `4.2.0-alpha.1`，Node 最低 `24.21.0`。
 
 ## 构建与安装
 
-在本目录执行以下命令。
+开发依赖链接相邻 `../../dsh-multiagent/deepseek-harness` checkout。
 
 ```powershell
-pnpm install
+pnpm install --frozen-lockfile
 pnpm run build
 pnpm run typecheck
 pnpm test
+pnpm run check:kb-client
 ```
 
-在 DSH checkout 执行安装，通过已命名的 Web profile 加载插件。
+在 DSH checkout 使用 CLI 安装到实际使用的具名 profile；安装版使用其自带 `dsh` 执行相同操作。
 
 ```powershell
-pnpm dsh plugin --profile web add link:C:/Users/13211/Desktop/myproject/dsh-plugin/lylflow
+pnpm dsh plugin --profile web add C:/Users/13211/Desktop/myproject/dsh-plugin/lylflow
 ```
 
-将 [config.example.json](config.example.json) 中的配置填入 Web profile 的 `cordis.patch.yml` 中。插件要求完整配置，配置缺失会在加载时失败。
+将 [config.example.json](config.example.json) 的完整配置放入该 profile 的 `cordis.patch.yml`：
 
 ```yaml
 - id: lylflow
   config:
-    # 此处放置 config.example.json 中的完整配置，JSON 对象也可作为 YAML 值。
+    # 填入完整配置；JSON 对象也可直接作为 YAML 值。
 ```
 
-配置完成后，在 DSH checkout 执行以下命令。
+组合包提供 worktree 服务；已有实例时禁用重复的 `lylflow-worktrees` 行。Host 行应使用包根 `dsh-lylflow`，以发现客户端。运行 `pnpm dsh --profile web --no-open` 启动。
 
-```powershell
-pnpm dsh --profile web --no-open
-```
+## 必需配置
 
-组合包包含 DSH worktree 服务。已有 worktree 服务的 profile 应保留一个实例，并禁用重复的 `lylflow-worktrees` 行。
+- `repositories` 将来源实例和项目映射到数字 `repoId`、GitHub 仓库、本地 checkout 和目标分支。同仓库多个来源必须使用相同 checkout、分支和仓库名。默认从 GitHub 获取基线，`gitRemote` 可显式指定其他 Git 传输地址。
+- `checks.compile` 与 `checks.unit` 为必填 argv，单测命令须在零测试时失败。`checks.prepare` 可配置依赖准备，如 `['pnpm','install','--frozen-lockfile']`。独立验收检出不继承开发目录的未跟踪源码和 node_modules；准备、编译、单测均经 DSH sandbox/subprocess 执行并限制超时与输出。
+- `agentPreset` 必须是已安装且可用的 preset，具备真实模型路由和结构化输出；`implementationTools` 必须匹配其工具名。父 Session 挂载 preset，拆分和知识编译子 agent 只读，实现子 agent 写入任务 worktree。
+- `operatorSessionIds` 限定管理命令所在 Session，部署方负责 Session 的访问权限；该字段不是 HTTP 身份凭据。
+- `webhook.secretRef`、`github.credentialRef`、`embedding.credentialRef` 引用 DSH credentials，启动时验证存在。示例只含引用名，不要写入令牌。嵌入 URL、model、dimensions 须匹配真实提供方。
+- `github.sourceIds` 声明 GitHub Issue 适配器实例。默认给 Issue 加 `dsh:implement` 标签登记需求。合并事件仅唤醒查询，最终核对权威 PR 状态和已验证 head SHA。
+- `wikiWeb` 缺省关闭。管理界面须显式配置 `access: local-owner`、`singleOwner: true`，Host 绑定 loopback，请求通过 DSH 连接认证。远程、多用户、代理访问不支持，`host-owner` 加载时拒绝。
+- `exclusiveWiki: true` 表示 Wiki 由本插件独占写入。默认 `false` 为外部编辑模式：已有页生成候选，操作者在外部保存选定全文后确认摘要，不自动覆盖外部修改。
+- `limits`、`wikiLimits`、`webhook` 控制请求、正文、分页、扫描、写队列、历史与上下文预算。需求、初始化、上传、反馈、迁移、索引共用 `maxStages`；单 Host 独占两个数据根目录。
 
-## 部署配置
+## 初始化与操作
 
-- `repositories` 将来源实例、来源项目映射到固定的 GitHub 仓库 ID、本地仓库和目标分支。目标仓库使用已有的本地 Git checkout，工作区基准分支必须已经存在。
-- `checks.compile` 和 `checks.unit` 是两组非空 argv。配置的单测命令须在零测试时返回非零退出码。命令在检出目录内经 DSH sandbox 和 subprocess 执行。
-- `agentPreset` 指定已安装的独立 agent preset。该 preset 需要可用的模型路由和结构化输出支持，父 Session 需要创建 worktree 的写入权限。拆分子 agent 使用只读模式，实现子 agent 使用 worktree 写入模式，并为提交登记该仓库的 Git 管理目录权限。
-- `implementationTools` 列出实现阶段允许的继承工具名称，须与当前 preset 实际注册的名称一致。三个仓库工具单独按子 agent 作用域注册。拆分阶段只保留两个仓库读取工具和结构化结果能力。
-- `operatorSessionIds` 列出管理员 Session。部署方须在 DSH 的 Web 访问配置中保持这些 Session 仅所有者可访问。命令按 Session 注册，普通 Session 不会发现这些命令。
-- `webhook.secretRef`、`github.credentialRef` 和 `embedding.credentialRef` 使用 DSH credentials 中的引用名。启动时检查引用是否存在，示例文件只包含引用名。
-- `github.sourceIds` 声明使用 GitHub Issue 适配器的来源实例。Webhook 使用配置标签，默认是 `dsh:implement`。
-- `limits` 和 `webhook` 限制请求总量、在途字节、并发阶段、分页读取、正文、诊断及上下文大小。活跃需求和 Wiki 初始化共用阶段名额。
-- `exclusiveWiki` 默认是 `false`。允许外部直接编辑的 Wiki 目录采用独占新建，已有页的拟替换内容保存在冲突目录。专供该服务管理的目录可设为 `true`，所有编辑入口须共用本插件提供的 Eli 服务。
+侧栏“知识库”中选择配置项目，点击“初始化 Wiki”，或在管理员 Session 执行 `/wiki-init owner/repository`。初始化固定远端提交，导入 `repositories[].documents` 中的 Markdown，生成项目页面和索引；重复请求返回同一活动任务 ID。
 
-## 管理命令
+界面支持目录、检索、正文和约定编辑、历史恢复、回收站、上传、反馈队列及冲突决议。写入携带读取时摘要和稳定操作 ID，冲突保留原文及候选。上传原文进入不可变 raw 后排队编译；自动反馈仅对具备来源证据的页面开放。
 
-在配置的管理员 Session 中使用以下命令。
-
-| 命令 | 用途 |
+| 管理命令 | 用途 |
 | --- | --- |
-| `/wiki-init owner/repository` | 从固定提交导入配置的 Markdown |
-| `/wiki-init-status run-id` | 查询导入阶段 |
-| `/wiki-init-retry run-id` | 重试阻塞的导入 |
-| `/lylflow-status task-id` | 查询需求状态、提交、PR 和诊断 |
-| `/lylflow-retry task-id` | 重试阻塞阶段，澄清需求时刷新来源修订 |
+| `/wiki-init owner/repository` | 初始化已提交文档 |
+| `/wiki-init-status task-id` | 查询初始化 |
+| `/wiki-init-retry task-id` | 重试初始化 |
+| `/wiki-migrate owner/repository` | 规划旧布局复制迁移 |
+| `/wiki-migrate owner/repository --apply` | 后台执行最近迁移清单 |
+| `/wiki-migrate-status run-id` | 查询迁移检查点 |
+| `/lylflow-status task-id` | 查询需求、PR、验收与知识结果 |
+| `/lylflow-retry task-id` | 重试阻塞任务；冲突须先决议 |
 
-同仓库的并发初始化共用一个活动任务 ID。任务在阶段之间保存检查点。检查失败会在配置次数内返回实现阶段修复，耗尽后阻塞。进程树无法确认退出时，任务保留隔离标记，普通重试会被拒绝，需要操作者检查保留的进程和工作目录。
+检查失败按次数回到实现阶段修复，耗尽后阻塞。进程退出状态未知时保留检出并隔离。正文提交和索引可用是不同进度；索引失败保留任务并可重启继续，需求在当前世代索引可用后完成。
 
-## Wiki 与 Eli Mode
-
-本插件提供 `ctx.eliKb` 的项目页面服务，支持 Eli 的页面读写、树、目录、链接、搜索和删除视图。它将修订检查和页面写入放在同一个串行提供方内，并用 SQLite 保存分页目录和向量。Eli 的关键词搜索与 Lylflow 的语义检索分别供各自的调用方使用。
-
-若同时使用 `dsh-eli-mode@0.1.11` 的界面，在 profile 中禁用该组合包原来的 `eli-kb` 行，使编辑器和 Lylflow 共用本插件提供的服务。页面 ID 使用 `projects/repo-<数字仓库ID>/<页面类型>/<稳定ID>`。现有页面需要通过项目初始化或此服务登记后才会出现在目录里。目录视图受配置的条目预算约束。
+## 项目知识目录
 
 ```text
 <dataRoot>/
   lylflow.sqlite
-  projects/repo-<id>/
-    raw/repository/<commit>/<path>
-    raw/requirements/<task>/<revision>.json
-    raw/merges/<pr>/<merge>/evidence.json
-    raw/rules/<digest>.md
-    schema.md
-    purpose.md
+  config.v1-backup.json
+  backups/<migration-id>/
   transport/
-<wikiRoot>/
-  wiki/projects/repo-<id>/
+<wikiRoot>/projects/repo-<id>/
+  purpose.md
+  schema.md
+  index.md
+  log.md
+  raw/
+    repository/<commit>/<path>
+    requirements/<task>/<revision>.json
+    merges/<pr>/<merge>/evidence.json
+    rules/<digest>.md
+    uploads/<digest>/<name>
+    feedback/<digest>.md
+  wiki/
     sources/
     components/
     concepts/
@@ -90,22 +92,18 @@ pnpm dsh --profile web --no-open
   conflicts/
 ```
 
-原始修订使用独占创建，重复写入必须具有相同内容。编译候选在写页前持久化，重启后核对页面摘要。人工内容发生冲突时保留原页，并保存候选。模型和内容摘要不匹配的向量无法用于检索，旧嵌入请求迟到时会被丢弃。
+raw 独占创建且不可修改。schema 定义编译规则，purpose 定义范围。页面 ID 为 `projects/repo-<id>/<类型>/<稳定ID>`，链接与检索限制在所属仓库。正文在文件系统，目录、操作日志、历史、回收站、任务、世代及向量存 SQLite。迟到嵌入须同时匹配摘要、模型和世代。持久提交意图支持重启恢复，外部改动保留为冲突。
+
+0.1.1 旧分离布局保持可读、暂停写入；升级前阅读 [迁移和回退指南](docs/upgrade-guide/v0.2.0/dsh-kb/guide.md)，勿手动移动旧目录或让旧包打开 v2 数据库。
 
 ## 扩展需求平台
 
-来源适配器通过 `ctx.get('lylflow').registerSource(sourceId, reader)` 获取绑定来源的 `submit` 和 `close`。来源 ID 和项目映射来自部署配置。登记来源时应以 Cordis effect 持有返回句柄，在卸载时调用 `close`。读者函数接收项目、需求 ID 和取消信号，返回最新修订。
+适配器通过 `ctx.get('lylflow').registerSource(sourceId, reader)` 获取绑定来源的 `submit` 和 `close`。映射由部署配置管理；以 Cordis effect 持有句柄，卸载时 close。reader 接收项目、需求 ID 和取消信号，返回最新修订。
 
-`submit` 接收 `sourceProjectId`、`externalRequirementId`、`revision`、`deliveryKey`、`title`、`body`、`sourceUrl`。持久化完成后返回 `accepted`，重复投递返回 `duplicate`，没有映射时返回 `unmapped`。过载和关闭以结构化错误报告，适配器应在持久化成功后再确认上游事件。
+submit 接收 `sourceProjectId`、`externalRequirementId`、`revision`、`deliveryKey`、`title`、`body`、`sourceUrl`，持久化后返回 accepted，重复为 duplicate，无映射为 unmapped。过载和关闭抛结构化错误，适配器应在持久化成功后确认上游事件。结构读取、编码习惯读取、编译单测三工具继续按子 agent 作用域提供。
 
-## 桌面运行时验证
+## 验证范围与限制
 
-版本兼容测试覆盖 DSH 0.2.2-rc.5 与 0.2.3-alpha.2。`tests/fixtures/desktop-runtime.mjs` 在桌面 Electron 的 Node 模式下，将插件所用的 DSH 模块解析到应用自带运行时，验证实际挂载、服务注册及卸载。已有 worktree 的恢复通过 Git 核对目录、分支、共用 Git 管理目录及基准提交，兼容 0.2.2-rc.5 提供的 create/restore 接口。
+执行结果见 [验证记录](docs/verification/dsh-kb.md)。离线闭环使用真实 HTTP、Git、SQLite、文件 Wiki、DSH AgentLoop、持久 Session 与受限检查进程，只替换外部 GitHub、模型和嵌入响应。实际 rc.5 runtime 与 Web 管理界面另行冒烟。
 
-## 检查记录与当前限制
-
-已验证严格 TypeScript 编译、源码测试、构建后的模块导入、一次性 DSH home 中的本地插件安装和 Web profile 配置解析。测试覆盖真实 HTTP 签名投递、SQLite 重启去重、阶段并发、取消清理、实际 Node 检查进程、HEAD 变化、Wiki 冲突、PR 响应丢失、逆序嵌入、初始化去重和固定堆下的历史数据冷启动。
-
-真实 GitHub、模型和嵌入服务的完整联调需要部署配置及凭据，本次本地验证使用模拟响应或临时资源。尚未录制 DSH 的模型 Session 快照，Eli 完整界面与 Web profile 的带模型启动仍需联调。
-
-首期使用单 Host。合并文件证据达到 100 项或缺少文本补丁时任务阻塞。归档会核对 PR 文件总数，并在固定的合并 SHA 上读取文件正文，证据不完整或超过预算时阻塞。现有目录的首次自动发现和文档删除同步也尚未覆盖，管理员应通过项目初始化登记配置的文档。
+真实 GitHub、真实模型/嵌入及维护者人工合并仍需部署凭据验证，离线结果不表示外部联调完成。首期单 Host；合并证据超过 100 文件或缺少文本补丁时阻塞。初始化只处理配置文档，暂不自动发现整个代码库或同步源文档删除。

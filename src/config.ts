@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { Target } from './store.ts'
 const positive = z.number().int().positive()
 const CheckProfile = z.object({
+  prepare: z.array(z.string().min(1)).min(1).optional(),
   compile: z.array(z.string().min(1)).min(1),
   unit: z.array(z.string().min(1)).min(1),
   timeoutMs: positive,
@@ -17,6 +18,7 @@ export const ConfigSchema = z
       .array(
         Target.extend({
           localPath: z.string().min(1),
+          gitRemote: z.string().min(1).optional(),
           checks: CheckProfile,
           documents: z.array(z.string()).default(['README.md']),
         }),
@@ -61,8 +63,57 @@ export const ConfigSchema = z
     agentPreset: z.string().min(1),
     implementationTools: z.array(z.string().min(1)).min(1),
     exclusiveWiki: z.boolean().default(false),
+    wikiWeb: z
+      .object({
+        access: z
+          .enum(['disabled', 'local-owner', 'host-owner'])
+          .default('disabled'),
+        singleOwner: z.boolean().default(false),
+      })
+      .default({ access: 'disabled', singleOwner: false }),
+    wikiLimits: z
+      .object({
+        requests: positive.default(8),
+        inflightBytes: positive.default(2097152),
+        requestBytes: positive.default(262144),
+        queuedWritesPerProject: positive.default(16),
+        queuedJobs: positive.default(256),
+        historyVersions: positive.default(50),
+        scanFilesPerBatch: positive.default(32),
+        scanBytesPerBatch: positive.default(1048576),
+        operationTimeoutMs: positive.default(30000),
+        allowedUploadExtensions: z
+          .array(z.string().regex(/^\.[a-z0-9]+$/))
+          .min(1)
+          .default(['.md', '.txt', '.json', '.log']),
+      })
+      .prefault({}),
   })
   .superRefine((config, context) => {
+    if (config.wikiWeb.access === 'local-owner' && !config.wikiWeb.singleOwner)
+      context.addIssue({
+        code: 'custom',
+        message: 'local-owner requires singleOwner=true',
+      })
+    if (config.wikiLimits.inflightBytes < config.wikiLimits.requestBytes)
+      context.addIssue({
+        code: 'custom',
+        message: 'inflightBytes must fit requestBytes',
+      })
+    const repos = new Map<string, string>()
+    for (const repo of config.repositories) {
+      const identity = JSON.stringify([
+        repo.localPath,
+        repo.branch,
+        repo.repository,
+      ])
+      if (repos.has(repo.repoId) && repos.get(repo.repoId) !== identity)
+        context.addIssue({
+          code: 'custom',
+          message: 'Conflicting checkout for repoId ' + repo.repoId,
+        })
+      repos.set(repo.repoId, identity)
+    }
     if (config.webhook.maxBytes < config.webhook.maxBody)
       context.addIssue({
         code: 'custom',

@@ -31,7 +31,7 @@ test('a clean checkout at a different HEAD after compilation cannot authorize pu
     git('commit', '-m', 'initial')
     const commit = git('rev-parse', 'HEAD')
     const script =
-      'const fs=require("node:fs"),cp=require("node:child_process");fs.writeFileSync("file.txt","after");cp.execFileSync("git",["add","file.txt"]);cp.execFileSync("git",["commit","-m","changed"])'
+      'const fs=require("node:fs"),cp=require("node:child_process");fs.writeFileSync("file.txt","after");cp.execFileSync("git",["add","file.txt"]);cp.execFileSync("git",["-c","user.name=Fixture","-c","user.email=fixture@example.invalid","commit","-m","changed"])'
     const config = ConfigSchema.parse({
       ...example,
       dataRoot: root,

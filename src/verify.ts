@@ -1,7 +1,11 @@
 /** Compilation and unit checks share one subprocess executor and independent evidence. */
 import { digest } from './ids.ts'
 import { LylflowError } from './error.ts'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
 export interface CheckProfile {
+  prepare?: string[]
   compile: string[]
   unit: string[]
   timeoutMs: number
@@ -89,10 +93,102 @@ export async function runRepositoryChecks(
       }
     }
   }
-  const compile = await check(profile.compile)
+  const preparation = profile.prepare ? await check(profile.prepare) : undefined
+  const compile =
+    preparation && preparation.status !== 'passed'
+      ? preparation
+      : await check(profile.compile)
   const unit =
     compile.status === 'passed'
       ? await check(profile.unit)
       : { status: 'not_run' as const }
   return { compile, unit }
+}
+
+/** Validate a committed candidate without inheriting untracked implementation files. */
+export async function verifyCandidate(
+  port: CommandPort,
+  repository: string,
+  commit: string,
+  profile: CheckProfile,
+  signal: AbortSignal,
+) {
+  const directory = await mkdtemp(join(tmpdir(), 'lylflow-verify-'))
+  const checkout = join(directory, 'checkout')
+  let retained = false
+  await import('node:fs/promises').then((fs) => fs.mkdir(checkout))
+  const configFile = join(directory, 'empty-config')
+  await import('node:fs/promises').then((fs) => fs.writeFile(configFile, ''))
+  async function git(argv: string[], cwd = repository, cleanup = false) {
+    const result = await port.run(
+      [
+        'git',
+        '--no-pager',
+        '-c',
+        'core.hooksPath=' + join(directory, 'no-hooks'),
+        ...argv,
+      ],
+      cwd,
+      cleanup ? new AbortController().signal : signal,
+      profile,
+      {
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_CONFIG_SYSTEM: configFile,
+        GIT_CONFIG_GLOBAL: configFile,
+        GIT_CONFIG_COUNT: '0',
+        GIT_OPTIONAL_LOCKS: '0',
+        GIT_TERMINAL_PROMPT: '0',
+        GIT_TEMPLATE_DIR: join(directory, 'no-templates'),
+      },
+    )
+    if (!result.empty) {
+      retained = true
+      throw new LylflowError(
+        'PROCESS_RETAINED',
+        'Verification Git process state is unknown at ' + checkout,
+      )
+    }
+    if (result.code !== 0 || result.lossy)
+      throw new LylflowError('GIT', result.text)
+    return (result.stdout ?? result.text).trim()
+  }
+  try {
+    await git(['init'], checkout)
+    await git(['fetch', '--no-tags', '--', repository, commit], checkout)
+    await git(['checkout', '--detach', commit], checkout)
+    const checks = await runRepositoryChecks(port, checkout, profile, signal)
+    if ((await git(['rev-parse', 'HEAD'], checkout)) !== commit)
+      return {
+        kind: 'blocked' as const,
+        error: 'Checks changed candidate HEAD',
+      }
+    if (await git(['status', '--porcelain', '--untracked-files=no'], checkout))
+      return {
+        kind: 'blocked' as const,
+        error: 'Checks modified tracked files',
+      }
+    if (checks.compile.status !== 'passed' || checks.unit.status !== 'passed')
+      return { kind: 'blocked' as const, error: JSON.stringify(checks) }
+    return {
+      kind: 'advance' as const,
+      evidence: {
+        verification: {
+          ...checks,
+          commit,
+          profileDigest: profileDigest(profile),
+        },
+      },
+    }
+  } catch (error) {
+    if (
+      error instanceof LylflowError &&
+      error.code === 'LYLFLOW_PROCESS_RETAINED'
+    )
+      retained = true
+    throw error
+  } finally {
+    if (!retained) {
+      await rm(directory, { recursive: true, force: true })
+    }
+  }
 }

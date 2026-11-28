@@ -22,6 +22,7 @@ test('lost PR response reconciles the existing PR before any push', async () => 
       repoId: '44',
       repository: 'o/r',
       head: 'lylflow/a',
+      verifiedHeadSha: 'b'.repeat(40),
       branch: 'main',
       title: 'A',
       body: 'B',

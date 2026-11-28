@@ -1,21 +1,32 @@
 {
   "name": "dsh-lylflow",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
+  "exports": {
+    ".": "./lib/index.js",
+    "./package.json": "./package.json",
+    "./client": "./lib/client.js",
+    "./lib/index.js": "./lib/index.js",
+    "./lib/worktree-provider.js": "./lib/worktree-provider.js"
+  },
   "description": "Durable requirement delivery and project Wiki for DSH",
   "engines": {
     "node": ">=24.21.0",
     "dsh": "0.2.2-rc.5 || 0.2.3-alpha.2"
   },
   "dsh": {
+    "client": {
+      "platform": "web"
+    },
     "bundle": {
       "patch": "./cordis.yml"
     }
   },
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node scripts/build-kb-client.mjs",
     "typecheck": "tsc --noEmit",
+    "check:kb-client": "node scripts/verify-kb-client.mjs",
     "test": "pnpm run build && vitest run"
   },
   "peerDependencies": {
@@ -32,9 +43,13 @@
     "@deepseek-ai/dsh-storage": "0.2.2-rc.5 || 0.2.3-alpha.2",
     "@deepseek-ai/dsh-subagent": "0.2.2-rc.5 || 0.2.3-alpha.2",
     "@deepseek-ai/dsh-subprocess": "0.2.2-rc.5 || 0.2.3-alpha.2",
-    "@deepseek-ai/dsh-tools": "0.2.2-rc.5 || 0.2.3-alpha.2"
+    "@deepseek-ai/dsh-tools": "0.2.2-rc.5 || 0.2.3-alpha.2",
+    "@deepseek-ai/dsh-agent-preset-registry": "0.2.2-rc.5 || 0.2.3-alpha.2",
+    "@deepseek-ai/dsh-client-connection": "0.2.2-rc.5 || 0.2.3-alpha.2"
   },
   "dependencies": {
+    "@weibaohui/dsh-kb": "0.7.19",
+    "yaml": "2.8.2",
     "zod": "4.4.3"
   },
   "devDependencies": {
@@ -54,10 +69,30 @@
     "@deepseek-ai/dsh-subprocess-local": "link:../../dsh-multiagent/deepseek-harness/packages/subprocess/subprocess-local",
     "@deepseek-ai/dsh-tools": "link:../../dsh-multiagent/deepseek-harness/packages/core/tools",
     "@types/node": "24.10.1",
-    "dsh-eli-mode": "0.1.11",
+    "jsdom": "26.1.0",
     "prettier": "3.6.2",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
     "typescript": "5.9.3",
-    "vitest": "4.1.11"
+    "vitest": "4.1.11",
+    "@deepseek-ai/dsh-agent-loop": "link:../../dsh-multiagent/deepseek-harness/packages/core/agent-loop",
+    "@deepseek-ai/dsh-agent-loop-testkit": "link:../../dsh-multiagent/deepseek-harness/packages/test-support/agent-loop-testkit",
+    "@deepseek-ai/dsh-llm": "link:../../dsh-multiagent/deepseek-harness/packages/llm/llm",
+    "@deepseek-ai/dsh-session-persistence-jsonl": "link:../../dsh-multiagent/deepseek-harness/packages/session/session-persistence-jsonl",
+    "@deepseek-ai/dsh-subagent-spawn-in-process": "link:../../dsh-multiagent/deepseek-harness/packages/subagent/subagent-spawn-in-process",
+    "@deepseek-ai/dsh-sandbox-local": "link:../../dsh-multiagent/deepseek-harness/packages/sandbox/sandbox-local",
+    "@deepseek-ai/cordis-plugin-loader": "link:../../dsh-multiagent/deepseek-harness/vendor/loader",
+    "@deepseek-ai/dsh-agent-preset-registry": "link:../../dsh-multiagent/deepseek-harness/packages/preset/agent-preset-registry",
+    "@deepseek-ai/dsh-client-connection": "link:../../dsh-multiagent/deepseek-harness/packages/client/connection"
   },
-  "packageManager": "pnpm@12.23.0"
+  "packageManager": "pnpm@12.23.0",
+  "files": [
+    "lib",
+    "cordis.yml",
+    "config.example.json",
+    "README.md",
+    "THIRD-PARTY-LICENSES.txt",
+    "docs/upgrade-guide",
+    "docs/verification"
+  ]
 }

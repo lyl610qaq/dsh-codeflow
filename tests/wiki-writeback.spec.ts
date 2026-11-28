@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { SqliteStore } from '../src/sqlite-store.ts'
-import { Wiki } from '../src/wiki/eli.ts'
+import { Wiki } from '../src/wiki/provider.ts'
 test('stale writes preserve an editor save and independent edits use conflict candidates', async () => {
   const root = await mkdtemp(join(tmpdir(), 'lylflow-wiki-'))
   const store = new SqliteStore(':memory:')

@@ -4,6 +4,7 @@ import '@deepseek-ai/dsh-storage'
 import '@deepseek-ai/dsh-host-webserver'
 import '@deepseek-ai/dsh-commands'
 import '@deepseek-ai/dsh-credentials'
+import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { resolve } from 'node:path'
@@ -21,11 +22,18 @@ import {
   normalizeIssue,
 } from './github/issue-source.ts'
 import { verifyEvent, WebhookAdmission } from './github/webhook.ts'
-import { Wiki } from './wiki/eli.ts'
-import { eliService } from './wiki/eli-service.ts'
+import { Wiki } from './wiki/provider.ts'
 import { WikiIndex } from './wiki/vector-index.ts'
 import { createEmbeddingProvider } from './wiki/embedding.ts'
 import { startImport } from './wiki/init.ts'
+import { acquireRootLocks } from './wiki/root-lock.ts'
+import { ProjectCatalog } from './wiki/layout.ts'
+import { IndexJobs } from './wiki/index-jobs.ts'
+import { createKbApi } from './wiki/kb-api.ts'
+import { createWikiAccess } from './wiki/kb-access.ts'
+import { Migration } from './wiki/migration.ts'
+import { z } from 'zod'
+import { writeFile } from 'node:fs/promises'
 import { LylflowError } from './error.ts'
 
 export const name = 'lylflow'
@@ -41,6 +49,8 @@ export const inject = [
   'sandbox',
   'sandboxPolicy',
   'tools',
+  'agentPresets',
+  'connection',
 ]
 declare module '@deepseek-ai/dsh-storage' {
   interface StorageForms {
@@ -50,12 +60,27 @@ declare module '@deepseek-ai/dsh-storage' {
 export const Config = ConfigSchema
 export async function apply(ctx: Context, input: PluginConfig) {
   const config = ConfigSchema.parse(input)
-  const store = new SqliteStore(
-    resolve(config.dataRoot, 'lylflow.sqlite'),
-    config.limits.maxRecordBytes,
-    config.limits.sqliteCacheKiB,
-  )
-  const cleanups: (() => void | Promise<void>)[] = [() => store.close()]
+  if (config.wikiWeb.access === 'host-owner')
+    throw new LylflowError(
+      'CONFIG',
+      'This runtime cannot bind a Web connection to operatorSessionIds. Configure a local single-owner Host.',
+    )
+  const presets = ctx.get('agentPresets')
+  if (!presets)
+    throw new LylflowError(
+      'CONFIG',
+      'Load an Agent preset registry before Lylflow',
+    )
+  const preset = await presets.resolve(config.agentPreset)
+  if (preset.broken)
+    throw new LylflowError(
+      'CONFIG',
+      'Agent preset is unavailable. ' + preset.broken,
+    )
+  const locks = await acquireRootLocks(config, new AbortController().signal)
+  config.dataRoot = locks.dataRoot
+  config.wikiRoot = locks.wikiRoot
+  const cleanups: (() => void | Promise<void>)[] = [() => locks.close()]
   ctx.effect(() => async () => {
     const errors: unknown[] = []
     for (const cleanup of cleanups.reverse()) {
@@ -68,13 +93,41 @@ export async function apply(ctx: Context, input: PluginConfig) {
     if (errors.length)
       throw new AggregateError(errors, 'Lylflow cleanup failed')
   })
-  const wiki = new Wiki(config.wikiRoot, store, {
-    maxBytes: config.limits.wikiBytes,
-    pageSize: config.limits.pageRows,
-    exclusive: config.exclusiveWiki,
-  })
+  try {
+    await writeFile(
+      resolve(config.dataRoot, 'config.v1-backup.json'),
+      JSON.stringify(input, null, 2) + '\n',
+      { flag: 'wx' },
+    )
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+  }
+  const store = new SqliteStore(
+    resolve(config.dataRoot, 'lylflow.sqlite'),
+    config.limits.maxRecordBytes,
+    config.limits.sqliteCacheKiB,
+  )
+  cleanups.push(() => store.close())
+  const catalog = new ProjectCatalog(config.dataRoot, config.wikiRoot, store)
+  const wiki = new Wiki(
+    config.wikiRoot,
+    store,
+    {
+      maxBytes: config.limits.wikiBytes,
+      pageSize: config.limits.pageRows,
+      pageBytes: config.limits.pageBytes,
+      exclusive: config.exclusiveWiki,
+      queuedWrites: config.wikiLimits.queuedWritesPerProject,
+      historyVersions: config.wikiLimits.historyVersions,
+    },
+    catalog,
+  )
   cleanups.push(() => wiki.close())
   await wiki.recover()
+  for (const repo of new Set(
+    config.repositories.map((repository) => repository.repoId),
+  ))
+    await wiki.refreshProject(repo)
   async function credential(ref: string) {
     const value = await ctx.credentials.resolve(credentialRef(ref))
     if (!value?.value)
@@ -101,6 +154,7 @@ export async function apply(ctx: Context, input: PluginConfig) {
     maxBytes: config.limits.pageBytes,
     dimensions: config.embedding.dimensions,
     topK: config.limits.topK,
+    contextBytes: config.limits.contextBytes,
   })
   const intake = createIntake(store, config.repositories, {
     maxRequests: config.webhook.maxRequests,
@@ -120,14 +174,44 @@ export async function apply(ctx: Context, input: PluginConfig) {
       ),
     ]),
   )
+  const indexJobs = new IndexJobs(
+    store,
+    index,
+    config.limits.pageRows,
+    config.limits.pollMs,
+  )
+  indexJobs.reconcile(
+    config.repositories.map((repo) => repo.repoId),
+    config.embedding.model,
+    config.embedding.dimensions,
+  )
   const runner = createRunner(
     store,
     createStages(ctx, config, store, api, wiki, index, () =>
       credential(config.github.credentialRef),
     ),
     config.limits,
+    {
+      async runNext(signal) {
+        return (
+          (await wiki.resumeConflicts()) || (await indexJobs.runNext(signal))
+        )
+      },
+    },
   )
   cleanups.push(() => runner.close())
+  let stopManagement: (() => void) | undefined
+  const migration = new Migration(
+    catalog,
+    store,
+    config.wikiLimits.scanFilesPerBatch,
+  )
+  async function initialize(repoId: string) {
+    await catalog.writable(repoId)
+    const repo = config.repositories.find((repo) => repo.repoId === repoId)
+    if (!repo) throw new LylflowError('PROJECT', 'Repository is not configured')
+    return startImport(store, repoId, repo)
+  }
   const admission = new WebhookAdmission(
     config.webhook.maxRequests,
     config.webhook.maxBytes,
@@ -150,10 +234,64 @@ export async function apply(ctx: Context, input: PluginConfig) {
           )
           if (!repo)
             throw new LylflowError('PROJECT', 'Repository is not configured')
-          const id = await startImport(store, repo.repoId, repo)
+          const id = await initialize(repo.repoId)
           runner.wake()
           return id
         },
+      },
+      {
+        name: 'wiki-migrate',
+        description:
+          'Plan or apply a copy-only migration of a configured project Wiki',
+        handler: async (raw: string) => {
+          const [repository, flag] = raw.trim().split(/\s+/)
+          const repo = config.repositories.find(
+            (repo) => repo.repository === repository,
+          )
+          if (!repo || (flag !== undefined && flag !== '--apply'))
+            throw new LylflowError(
+              'PROJECT',
+              'Use /wiki-migrate owner/repository [--apply]',
+            )
+          if (!flag)
+            return JSON.stringify(
+              await migration.plan(repo.repoId, new AbortController().signal),
+            )
+          const runId = store.get('migration-latest', repo.repoId, z.string())
+          if (!runId)
+            throw new LylflowError(
+              'MIGRATION',
+              'Run /wiki-migrate owner/repository to inspect a migration plan first',
+            )
+          const taskId = 'migration-' + runId
+          if (!store.task(taskId))
+            store.put('tasks', taskId, {
+              id: taskId,
+              target: repo,
+              input: {
+                sourceProjectId: repo.projectId,
+                externalRequirementId: taskId,
+                deliveryKey: taskId,
+                revision: runId,
+                title: 'Migrate project Wiki',
+                body: runId,
+                sourceUrl: 'https://github.com/' + repo.repository,
+              },
+              state: 'writing_wiki',
+              revision: 0,
+              attempts: 0,
+              evidence: { wikiMigration: runId },
+              nextAt: 0,
+            })
+          runner.wake()
+          return taskId
+        },
+      },
+      {
+        name: 'wiki-migrate-status',
+        description: 'Read a project Wiki migration checkpoint',
+        handler: async (raw: string) =>
+          JSON.stringify(migration.status(raw.trim())),
       },
       {
         name: 'wiki-init-status',
@@ -202,7 +340,7 @@ export async function apply(ctx: Context, input: PluginConfig) {
       },
     ]
     const registered = definitions.map((definition) =>
-      agent.ctx.commands.register({
+      agent.ctx.get('commands')!.register({
         name: definition.name,
         description: definition.description,
         handler: async (invocation) => ({
@@ -220,20 +358,43 @@ export async function apply(ctx: Context, input: PluginConfig) {
   const disposeStorage = ctx.storage.mount('lylflow', store)
   cleanups.push(disposeStorage)
   const disposeIntake = ctx.provide('lylflow', {
-    registerSource: intake.register,
+    registerSource(
+      sourceId: string,
+      reader: Parameters<typeof intake.register>[1],
+    ) {
+      const source = intake.register(sourceId, reader)
+      return {
+        ...source,
+        async submit(...args: Parameters<typeof source.submit>) {
+          const result = await source.submit(...args)
+          runner.wake()
+          return result
+        },
+      }
+    },
     status: runner.status,
     retry: runner.retry,
   })
   cleanups.push(() => disposeIntake())
-  const disposeEli = ctx.provide(
-    'eliKb',
-    eliService(
+  {
+    const management = createKbApi({
+      config,
+      store,
       wiki,
-      [...new Set(config.repositories.map((repo) => repo.repoId))],
-      config.limits.contextFiles,
-    ),
-  )
-  cleanups.push(() => disposeEli())
+      catalog,
+      initialize,
+      wake: runner.wake,
+      retry: runner.retry,
+      cancel: runner.cancel,
+      authorize: createWikiAccess(ctx, config),
+    })
+    stopManagement = management.stopAdmission
+    const unregister = ctx.webServer.register(management.route)
+    cleanups.push(async () => {
+      unregister()
+      await management.close()
+    })
+  }
   const unlisten = ctx.on('agent/created', ({ agent }) => {
     commands(agent)
     return undefined
@@ -334,6 +495,7 @@ export async function apply(ctx: Context, input: PluginConfig) {
   })
   cleanups.push(async () => {
     closing = true
+    stopManagement?.()
     intake.close()
     route()
     for (const request of requests) request.destroy()

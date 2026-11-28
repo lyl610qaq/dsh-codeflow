@@ -39,6 +39,7 @@ assert.equal(typeof Worktree.prototype.restore, 'function')
 const ctx = new Context()
 let registeredRoute
 ctx.provide('webServer', {
+  host: '127.0.0.1',
   register(route) {
     registeredRoute = route
     return () => {
@@ -57,6 +58,11 @@ ctx.provide('agents', {
   },
 })
 ctx.provide('commands', {})
+ctx.provide('agentPresets', {
+  async resolve() {
+    return { id: 'standard' }
+  },
+})
 ctx.provide('subagents', {})
 ctx.provide('subprocess', {})
 ctx.provide('worktrees', {})
@@ -73,7 +79,7 @@ try {
   config.wikiRoot = join(directory, 'wiki')
   await apply(ctx, config)
   assert.equal(registeredRoute.path, config.webhook.path)
-  assert.equal(typeof ctx.get('eliKb').write, 'function')
+  assert.equal(ctx.get('eliKb'), undefined)
   assert.equal(typeof ctx.get('lylflow').registerSource, 'function')
   await ctx.fiber.dispose()
   assert.equal(registeredRoute, undefined)

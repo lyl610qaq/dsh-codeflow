@@ -17,14 +17,22 @@ export const Pull = z.object({
 })
 export function verifyPull(
   raw: unknown,
-  target: { repoId: string; branch: string; head: string },
+  target: {
+    repoId: string
+    branch: string
+    head: string
+    verifiedHeadSha: string
+    prNumber?: number
+  },
 ) {
   const pr = Pull.parse(raw)
   if (
     String(pr.head.repo.id) !== target.repoId ||
     String(pr.base.repo.id) !== target.repoId ||
     pr.head.ref !== target.head ||
-    pr.base.ref !== target.branch
+    pr.base.ref !== target.branch ||
+    pr.head.sha !== target.verifiedHeadSha ||
+    (target.prNumber !== undefined && target.prNumber !== pr.number)
   )
     throw new LylflowError(
       'PR_IDENTITY',
@@ -44,6 +52,7 @@ export async function publishDraft(
     branch: string
     title: string
     body: string
+    verifiedHeadSha: string
   },
   signal: AbortSignal,
 ) {

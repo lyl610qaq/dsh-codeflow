@@ -39,18 +39,22 @@ export async function runChild(
         agent.session,
         phase === 'planning' ? 'read-only' : 'workspace-write',
       )
-      const policy = agent.ctx.sandboxPolicy.resolve({ session: agent.session })
+      const sandboxPolicy = agent.ctx.get('sandboxPolicy')
+      const tools = agent.ctx.get('tools')
+      if (!sandboxPolicy || !tools)
+        throw new LylflowError(
+          'AGENT_POLICY',
+          'Child preset must provide sandboxPolicy and tools',
+        )
+      const policy = sandboxPolicy.resolve({ session: agent.session })
       if (policy.additionalWritableRoots?.length)
         throw new LylflowError(
           'AGENT_POLICY',
           'Child preset grants writable roots outside its checkout',
         )
       if (phase === 'implementing' && gitAdminRoot)
-        agent.ctx.sandboxPolicy.registerWritableRoot(
-          agent.session,
-          gitAdminRoot,
-        )
-      agent.ctx.tools.restrict({
+        sandboxPolicy.registerWritableRoot(agent.session, gitAdminRoot)
+      tools.restrict({
         allow: phase === 'planning' ? [] : config.implementationTools,
       })
       agent.ctx.effect(() =>

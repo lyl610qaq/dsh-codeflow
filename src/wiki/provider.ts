@@ -1,0 +1,964 @@
+/** Revision-aware Markdown provider with recoverable project writes. */
+import {
+  mkdir,
+  open,
+  rename,
+  stat,
+  writeFile,
+  link,
+  unlink,
+  readFile,
+} from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
+import type { SqliteStore } from '../sqlite-store.ts'
+import { digest } from '../ids.ts'
+import { LylflowError } from '../error.ts'
+import { ProjectWriteQueue } from './write-queue.ts'
+import { resolveProjectPath } from './layout.ts'
+import type { ProjectCatalog } from './layout.ts'
+import { parseDocument, stringify } from 'yaml'
+import { PageId } from './types.ts'
+const Metadata = z.object({
+  id: z.string(),
+  title: z.string(),
+  digest: z.string(),
+  bytes: z.number(),
+  links: z.array(z.string()),
+  pending: z.boolean().optional(),
+  generation: z.number().int().nonnegative().default(0),
+})
+export interface WikiPage {
+  id: string
+  title: string
+  body: string
+  digest: string
+  text?: string
+  frontmatter?: Record<string, unknown>
+  sources?: string[]
+  truncated?: boolean
+}
+function decode(text: string) {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(text)
+  const frontmatter = match
+    ? z
+        .record(z.string(), z.unknown())
+        .parse(parseDocument(match[1]!).toJS({ maxAliasCount: 100 }))
+    : {}
+  const content = match ? text.slice(match[0].length) : text
+  const lines = content.split('\n')
+  const title =
+    typeof frontmatter.title === 'string'
+      ? frontmatter.title
+      : (lines[0]?.replace(/^# /, '') ?? '')
+  return {
+    title,
+    frontmatter,
+    body: content.startsWith('# ')
+      ? lines.slice(2).join('\n').trimEnd()
+      : content.trimEnd(),
+  }
+}
+export class Wiki {
+  private readonly queue: ProjectWriteQueue
+  private readonly decisions: ProjectWriteQueue
+  constructor(
+    readonly root: string,
+    readonly store: SqliteStore,
+    readonly limits: {
+      maxBytes: number
+      pageSize: number
+      pageBytes?: number
+      exclusive: boolean
+      queuedWrites?: number
+      historyVersions?: number
+    },
+    readonly catalog?: ProjectCatalog,
+  ) {
+    this.queue = new ProjectWriteQueue(limits.queuedWrites ?? limits.pageSize)
+    this.decisions = new ProjectWriteQueue(
+      limits.queuedWrites ?? limits.pageSize,
+    )
+  }
+  private get pageBytes() {
+    return this.limits.pageBytes ?? this.store.maxRecordBytes
+  }
+  private async path(id: string): Promise<string> {
+    if (
+      !/^projects\/repo-\d+\/((sources|components|concepts|decisions|changes)\/[a-z0-9][a-z0-9/-]*|rules\/(schema|purpose))$/.test(
+        id,
+      )
+    )
+      throw new LylflowError('WIKI_ID', 'Invalid project page ID')
+    const repo = /repo-(\d+)\//.exec(id)![1]!
+    if (this.catalog) {
+      const layout = await this.catalog.resolve(repo)
+      if (id.includes('/rules/'))
+        return resolveProjectPath(layout, 'root', id.split('/').at(-1) + '.md')
+      return resolveProjectPath(
+        layout,
+        'wiki',
+        id.split('/').slice(2).join('/') + '.md',
+      )
+    }
+    return join(this.root, 'wiki', ...id.split('/')) + '.md'
+  }
+  async read(id: string): Promise<WikiPage | null> {
+    const path = await this.path(id)
+    let info
+    try {
+      info = await stat(path)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw error
+    }
+    if (info.size > this.limits.maxBytes)
+      throw new LylflowError('LIMIT', 'Wiki page exceeds byte limit')
+    const file = await open(path, 'r')
+    try {
+      const bytes = Buffer.alloc(this.limits.maxBytes + 1)
+      const result = await file.read(bytes, 0, bytes.length, 0)
+      if (result.bytesRead > this.limits.maxBytes)
+        throw new LylflowError('LIMIT', 'Wiki page grew beyond byte limit')
+      const text = bytes.subarray(0, result.bytesRead).toString('utf8')
+      return {
+        id,
+        ...decode(text),
+        text,
+        digest: digest(text),
+      }
+    } finally {
+      await file.close()
+    }
+  }
+  listPage(repo: string, cursor: string, limit = this.limits.pageSize) {
+    const rows = this.store.page('pages:' + repo, cursor, limit, this.pageBytes)
+    return {
+      items: rows
+        .map((row) => Metadata.parse(row.value))
+        .filter((row) => !row.pending),
+      nextCursor: rows.at(-1)?.id,
+    }
+  }
+  async writeIfRevision(
+    id: string,
+    expected: string | undefined,
+    title: string,
+    body: string,
+    operationId = digest(JSON.stringify([id, expected, title, body])),
+    sourceText?: string,
+    forceRevision = false,
+    signal: AbortSignal = new AbortController().signal,
+  ): Promise<
+    | { kind: 'written'; id: string; digest: string }
+    | { kind: 'conflict'; candidateId: string }
+  > {
+    const repoId = /repo-(\d+)\//.exec(id)?.[1] ?? ''
+    const operation = this.queue.run(repoId, signal, async () => {
+      if (this.catalog) await this.catalog.writable(repoId)
+      const operationKey = repoId + '/' + operationId
+      const requestDigest = digest(
+        JSON.stringify([id, expected, title, body, sourceText, forceRevision]),
+      )
+      const savedCandidateId = digest(JSON.stringify([repoId, operationId]))
+      const savedCandidate = this.store.get(
+        'conflicts:' + repoId,
+        savedCandidateId,
+        Conflict,
+      )
+      if (savedCandidate) {
+        if (savedCandidate.inputDigest !== requestDigest)
+          throw new LylflowError(
+            'STALE',
+            'Operation ID was reused with different input',
+          )
+        return { kind: 'conflict' as const, candidateId: savedCandidateId }
+      }
+      const previous = this.store.get(
+        'wiki-operations',
+        operationKey,
+        z.object({
+          kind: z.literal('written'),
+          id: z.string(),
+          digest: z.string(),
+          requestDigest: z.string(),
+        }),
+      )
+      if (previous) {
+        if (previous.requestDigest !== requestDigest)
+          throw new LylflowError(
+            'STALE',
+            'Operation ID was reused with different input',
+          )
+        await this.refreshProject(repoId)
+        return { kind: previous.kind, id: previous.id, digest: previous.digest }
+      }
+      if (this.store.get('wiki-pending', id, z.unknown()))
+        throw new LylflowError(
+          'WIKI_RECOVERY_REQUIRED',
+          'Restart the Host to recover this page before continuing',
+        )
+      const current = await this.read(id)
+      const now = new Date().toISOString()
+      const sources = [...body.matchAll(/^Source (.+)$/gm)].map(
+        (match) => match[1]!,
+      )
+      const text =
+        sourceText ??
+        '---\n' +
+          stringify({
+            tags: [],
+            keywords: [],
+            author: 'Lylflow',
+            created: now,
+            ...current?.frontmatter,
+            title,
+            sources,
+            updated: now,
+          }) +
+          '---\n# ' +
+          title.replaceAll('\n', ' ') +
+          '\n\n' +
+          body.trim() +
+          '\n'
+      if (Buffer.byteLength(text) > this.limits.maxBytes)
+        throw new LylflowError(
+          'LIMIT',
+          'Generated Wiki page exceeds byte limit',
+        )
+      const repo = /repo-(\d+)\//.exec(id)![1]!
+      const hash = digest(text)
+      if (
+        (current && (current.digest !== expected || !this.limits.exclusive)) ||
+        (!current && expected !== undefined)
+      ) {
+        const candidateId = digest(JSON.stringify([repo, operationId]))
+        const candidatePath = await this.conflictPath(repo, candidateId)
+        try {
+          await writeFile(candidatePath, text, { flag: 'wx' })
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+          if ((await readFile(candidatePath, 'utf8')) !== text)
+            throw new LylflowError(
+              'STALE',
+              'Operation ID has different candidate content',
+            )
+        }
+        if (!this.store.get('conflicts:' + repo, candidateId, Conflict))
+          this.store.put('conflicts:' + repo, candidateId, {
+            candidateId,
+            id,
+            title,
+            path: candidatePath,
+            state: 'pending',
+            expected: expected ?? null,
+            inputDigest: requestDigest,
+          })
+        return { kind: 'conflict' as const, candidateId }
+      }
+      if (current?.digest === hash && !forceRevision) {
+        const result = { kind: 'written' as const, id, digest: hash }
+        this.store.put('wiki-operations', operationKey, {
+          ...result,
+          requestDigest,
+        })
+        return result
+      }
+      const links = [...body.matchAll(/\[\[([^\]]+)\]\]/g)].map(
+        (match) => match[1]!.split('|')[0]!,
+      )
+      if (
+        links.some(
+          (target) =>
+            !target.startsWith('projects/repo-' + repo + '/') ||
+            !PageId.safeParse(target).success,
+        )
+      )
+        throw new LylflowError(
+          'CITATION',
+          'Wiki links must refer to the same project',
+        )
+      const metadata = {
+        id,
+        title,
+        digest: hash,
+        bytes: Buffer.byteLength(text),
+        links,
+        generation:
+          Math.max(
+            this.store.get('pages:' + repo, id, Metadata)?.generation ?? 0,
+            this.store.get('wiki-generations', id, z.number()) ?? 0,
+          ) + 1,
+      }
+      signal.throwIfAborted()
+      this.store.transaction(() => {
+        this.store.put('pages:' + repo, id, { ...metadata, pending: true })
+        this.store.put('wiki-pending', id, {
+          expected,
+          metadata,
+          text,
+          operationId,
+          requestDigest,
+        })
+        if (current)
+          this.store.put(
+            'wiki-history:' + repo + ':' + digest(id),
+            String(metadata.generation).padStart(12, '0') + '-' + operationId,
+            {
+              id: current.id,
+              title: current.title,
+              digest: current.digest,
+              text:
+                current.text ?? '# ' + current.title + '\n\n' + current.body,
+            },
+          )
+      })
+      const target = await this.path(id)
+      await mkdir(dirname(target), { recursive: true })
+      const temporary = target + '.' + randomUUID() + '.tmp'
+      const file = await open(temporary, 'wx')
+      try {
+        await file.writeFile(text)
+        await file.sync()
+      } finally {
+        await file.close()
+      }
+      if (current) await rename(temporary, target)
+      else {
+        try {
+          await link(temporary, target)
+        } finally {
+          await unlink(temporary)
+        }
+      }
+      this.finishPending(id, { metadata, operationId, requestDigest })
+      await this.refreshProject(repo)
+      const historyCollection = 'wiki-history:' + repo + ':' + digest(id)
+      let excess =
+        this.store.count(historyCollection) -
+        (this.limits.historyVersions ?? this.limits.pageSize)
+      while (excess > 0) {
+        const rows = this.store.page(
+          historyCollection,
+          '',
+          Math.min(excess, this.limits.pageSize),
+          this.pageBytes,
+        )
+        for (const row of rows) {
+          this.store.delete(historyCollection, row.id)
+          excess--
+        }
+      }
+      return { kind: 'written' as const, id, digest: hash }
+    })
+    return operation
+  }
+  /** Editor writes participate in the same revision serialization. */
+  async write(id: string, title: string, body: string): Promise<string> {
+    const current = await this.read(id)
+    const result = await this.writeIfRevision(id, current?.digest, title, body)
+    if (result.kind === 'conflict')
+      throw new LylflowError(
+        'WIKI_CONFLICT',
+        'Page changed; candidate saved as ' + result.candidateId,
+      )
+    return result.id
+  }
+  async recover() {
+    let deleteCursor = ''
+    for (;;) {
+      const rows = this.store.page(
+        'wiki-deleting',
+        deleteCursor,
+        this.limits.pageSize,
+        this.pageBytes,
+      )
+      if (!rows.length) break
+      for (const row of rows) {
+        const expected = z.string().parse(row.value)
+        const current = await this.read(row.id)
+        if (!current || current.digest === expected) {
+          if (current) await unlink(await this.path(row.id))
+          this.clearPage(row.id)
+        }
+        this.store.delete('wiki-deleting', row.id)
+        deleteCursor = row.id
+      }
+    }
+    let cursor = ''
+    for (;;) {
+      const page = this.store.page(
+        'wiki-pending',
+        cursor,
+        this.limits.pageSize,
+        this.pageBytes,
+      )
+      if (!page.length) break
+      for (const row of page) {
+        const pending = z
+          .object({
+            expected: z.string().optional(),
+            metadata: Metadata,
+            text: z.string(),
+            operationId: z.string().optional(),
+            requestDigest: z.string().optional(),
+          })
+          .parse(row.value)
+        const current = await this.read(row.id)
+        const repo = /repo-(\d+)\//.exec(row.id)![1]!
+        if (this.catalog && (await this.catalog.resolve(repo)).version === 1) {
+          cursor = row.id
+          continue
+        }
+        if (current?.digest !== pending.metadata.digest) {
+          if (
+            current?.digest !== pending.expected ||
+            (current && !this.limits.exclusive)
+          ) {
+            const candidateId = digest(
+              JSON.stringify([repo, pending.operationId ?? row.id]),
+            )
+            const path = await this.conflictPath(repo, candidateId)
+            try {
+              await writeFile(path, pending.text, { flag: 'wx' })
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException).code !== 'EEXIST')
+                throw error
+              if ((await readFile(path, 'utf8')) !== pending.text)
+                throw new LylflowError(
+                  'STALE',
+                  'Recovery candidate contains different content',
+                )
+            }
+            this.store.transaction(() => {
+              this.store.put('conflicts:' + repo, candidateId, {
+                candidateId,
+                id: row.id,
+                title: pending.metadata.title,
+                path,
+                state: 'pending',
+                expected: pending.expected ?? null,
+                inputDigest: pending.requestDigest,
+              })
+              this.store.delete('vectors:' + repo, row.id)
+              this.store.delete('wiki-index', row.id)
+              this.store.delete('wiki-pending', row.id)
+            })
+            cursor = row.id
+            continue
+          }
+          const target = await this.path(row.id)
+          await mkdir(dirname(target), { recursive: true })
+          const temporary = target + '.' + randomUUID() + '.tmp'
+          const file = await open(temporary, 'wx')
+          try {
+            await file.writeFile(pending.text)
+            await file.sync()
+          } finally {
+            await file.close()
+          }
+          if (current) await rename(temporary, target)
+          else {
+            try {
+              await link(temporary, target)
+            } finally {
+              await unlink(temporary)
+            }
+          }
+        }
+        this.finishPending(row.id, pending)
+        cursor = row.id
+      }
+    }
+  }
+  private async conflictPath(repo: string, candidateId: string) {
+    const path = this.catalog
+      ? await resolveProjectPath(
+          await this.catalog.resolve(repo),
+          'root',
+          'conflicts/' + candidateId + '.md',
+        )
+      : join(this.root, 'conflicts', candidateId + '.md')
+    await mkdir(dirname(path), { recursive: true })
+    return path
+  }
+  private finishPending(
+    id: string,
+    pending: {
+      metadata: z.infer<typeof Metadata>
+      operationId?: string
+      requestDigest?: string
+    },
+  ) {
+    const repo = /repo-(\d+)\//.exec(id)![1]!
+    this.store.transaction(() => {
+      this.store.put('pages:' + repo, id, pending.metadata)
+      this.store.put('wiki-generations', id, pending.metadata.generation)
+      this.store.delete('vectors:' + repo, id)
+      if (!id.includes('/rules/'))
+        this.store.put('wiki-index', id, {
+          repo,
+          id,
+          digest: pending.metadata.digest,
+          generation: pending.metadata.generation,
+        })
+      if (pending.operationId && pending.requestDigest)
+        this.store.put('wiki-operations', repo + '/' + pending.operationId, {
+          kind: 'written',
+          id,
+          digest: pending.metadata.digest,
+          requestDigest: pending.requestDigest,
+        })
+      this.store.put(
+        'wiki-log:' + repo,
+        pending.operationId ?? pending.metadata.digest,
+        {
+          id,
+          digest: pending.metadata.digest,
+          generation: pending.metadata.generation,
+        },
+      )
+      this.store.delete('wiki-pending', id)
+    })
+  }
+  /** Rebuild derived project files from bounded catalog and operation pages. */
+  async refreshProject(repo: string): Promise<void> {
+    if (!this.catalog) return
+    const layout = await this.catalog.resolve(repo)
+    if (layout.version !== 2) return
+    await mkdir(layout.root, { recursive: true })
+    for (const [name, collection] of [
+      ['index.md', 'pages:' + repo],
+      ['log.md', 'wiki-log:' + repo],
+    ] as const) {
+      const target = await resolveProjectPath(layout, 'root', name)
+      const temporary = target + '.' + randomUUID() + '.tmp'
+      const file = await open(temporary, 'wx')
+      try {
+        await file.writeFile(
+          name === 'index.md' ? '# Project Wiki\n\n' : '# Wiki operations\n\n',
+        )
+        let cursor = ''
+        for (;;) {
+          const rows = this.store.page(
+            collection,
+            cursor,
+            this.limits.pageSize,
+            this.pageBytes,
+          )
+          if (!rows.length) break
+          for (const row of rows) {
+            const metadata = z
+              .object({
+                id: z.string(),
+                digest: z.string(),
+                pending: z.boolean().optional(),
+              })
+              .parse(row.value)
+            if (!metadata.pending && !metadata.id.includes('/rules/'))
+              await file.writeFile(
+                name === 'index.md'
+                  ? '- [[' + metadata.id + ']]\n'
+                  : '- ' +
+                      row.id +
+                      ' ' +
+                      metadata.id +
+                      ' ' +
+                      metadata.digest +
+                      '\n',
+              )
+            cursor = row.id
+          }
+        }
+        await file.sync()
+      } finally {
+        await file.close()
+      }
+      await rename(temporary, target)
+    }
+  }
+  async close() {
+    await this.decisions.close()
+    await this.queue.close()
+  }
+  private clearPage(id: string) {
+    const repo = /repo-(\d+)\//.exec(id)![1]!
+    this.store.transaction(() => {
+      this.store.delete('pages:' + repo, id)
+      this.store.delete('vectors:' + repo, id)
+      this.store.delete('wiki-deleting', id)
+      this.store.delete('wiki-index', id)
+      this.store.put(
+        'wiki-generations',
+        id,
+        (this.store.get('wiki-generations', id, z.number()) ?? 0) + 1,
+      )
+    })
+  }
+  async remove(id: string, expected?: string): Promise<boolean> {
+    const repo = /repo-(\d+)\//.exec(id)?.[1] ?? ''
+    const operation = this.queue.run(
+      repo,
+      new AbortController().signal,
+      async () => {
+        if (this.catalog) await this.catalog.writable(repo)
+        const current = await this.read(id)
+        if (!current) return false
+        if (expected !== undefined && expected !== current.digest)
+          throw new LylflowError('STALE', 'Document revision changed')
+        if (!this.limits.exclusive)
+          throw new LylflowError(
+            'WIKI_CONFLICT',
+            'External-edit roots require operator filesystem deletion',
+          )
+        this.store.put('wiki-deleting', id, current.digest)
+        this.store.put('wiki-trash:' + repo, id, {
+          id: current.id,
+          title: current.title,
+          digest: current.digest,
+          text: current.text ?? '# ' + current.title + '\n\n' + current.body,
+        })
+        await unlink(await this.path(id))
+        this.clearPage(id)
+        await this.refreshProject(repo)
+        return true
+      },
+    )
+    return operation
+  }
+
+  async mutate(
+    request: {
+      kind: 'write-page' | 'write-rule' | 'restore'
+      operationId: string
+      id: string
+      expectedDigest: string | null
+      title: string
+      text: string
+      sourceText?: string
+    },
+    signal: AbortSignal,
+  ) {
+    signal.throwIfAborted()
+    const document =
+      request.sourceText === undefined
+        ? { title: request.title, body: request.text }
+        : decode(request.sourceText)
+    return this.writeIfRevision(
+      request.id,
+      request.expectedDigest ?? undefined,
+      document.title,
+      document.body,
+      request.operationId,
+      request.sourceText,
+      request.kind === 'restore',
+      signal,
+    )
+  }
+
+  conflicts(repo: string, cursor: string, limit: number) {
+    const rows = this.store.page(
+      'conflicts:' + repo,
+      cursor,
+      limit,
+      this.pageBytes,
+    )
+    return {
+      items: rows.map((row) => {
+        const { path: _path, ...candidate } = Conflict.parse(row.value)
+        return candidate
+      }),
+      nextCursor: rows.at(-1)?.id,
+    }
+  }
+
+  async candidate(repo: string, candidateId: string) {
+    const candidate = this.store.get('conflicts:' + repo, candidateId, Conflict)
+    if (!candidate)
+      throw new LylflowError('NOT_FOUND', 'Conflict candidate is unavailable')
+    const file = await open(candidate.path, 'r')
+    try {
+      const buffer = Buffer.alloc(this.limits.maxBytes + 1)
+      const result = await file.read(buffer, 0, buffer.length, 0)
+      if (result.bytesRead > this.limits.maxBytes)
+        throw new LylflowError(
+          'LIMIT',
+          'Conflict candidate exceeds the document limit',
+        )
+      return {
+        candidateId,
+        id: candidate.id,
+        state: candidate.state,
+        text: buffer.subarray(0, result.bytesRead).toString('utf8'),
+        currentDigest: (await this.read(candidate.id))?.digest ?? null,
+      }
+    } finally {
+      await file.close()
+    }
+  }
+
+  history(repo: string, id: string, cursor: string, limit: number) {
+    if (!id.startsWith('projects/repo-' + repo + '/'))
+      throw new LylflowError('PROJECT', 'History belongs to another project')
+    const rows = this.store.page(
+      'wiki-history:' + repo + ':' + digest(id),
+      cursor,
+      limit,
+      this.pageBytes,
+    )
+    return {
+      items: rows.map((row) => {
+        const page = SavedPage.parse(row.value)
+        return {
+          ts: row.id,
+          id: page.id,
+          title: page.title,
+          digest: page.digest,
+          size: Buffer.byteLength(page.text ?? page.body),
+        }
+      }),
+      nextCursor: rows.at(-1)?.id,
+    }
+  }
+
+  snapshot(repo: string, id: string, ts: string) {
+    if (!id.startsWith('projects/repo-' + repo + '/'))
+      throw new LylflowError('PROJECT', 'Snapshot belongs to another project')
+    const page = this.store.get(
+      'wiki-history:' + repo + ':' + digest(id),
+      ts,
+      SavedPage,
+    )
+    if (!page) throw new LylflowError('NOT_FOUND', 'Snapshot is unavailable')
+    return page
+  }
+  trash(repo: string, id: string) {
+    if (!id.startsWith('projects/repo-' + repo + '/'))
+      throw new LylflowError('PROJECT', 'Trash belongs to another project')
+    return this.store.get('wiki-trash:' + repo, id, SavedPage)
+  }
+
+  async resolveConflict(
+    repo: string,
+    candidateId: string,
+    decision: {
+      kind: 'accept' | 'reject' | 'merge'
+      text?: string
+      reason?: string
+    },
+    expected: string | null,
+    operationId: string,
+  ) {
+    return this.decisions.run(repo, new AbortController().signal, async () => {
+      const candidate = this.store.get(
+        'conflicts:' + repo,
+        candidateId,
+        Conflict,
+      )
+      if (!candidate || !candidate.id.startsWith('projects/repo-' + repo + '/'))
+        throw new LylflowError('PROJECT', 'Unknown project conflict')
+      const requestDigest = digest(JSON.stringify([decision, expected]))
+      if (candidate.state !== 'pending') {
+        if (
+          candidate.operationId === operationId &&
+          candidate.requestDigest === requestDigest
+        )
+          return candidate
+        throw new LylflowError('STALE', 'Conflict was already resolved')
+      }
+      if (decision.kind === 'reject') {
+        if (!decision.reason?.trim())
+          throw new LylflowError(
+            'INPUT',
+            'Record a reason for rejecting this knowledge write',
+          )
+        if ((await this.read(candidate.id))?.digest !== (expected ?? undefined))
+          throw new LylflowError(
+            'STALE',
+            'Page changed before the conflict decision',
+          )
+        const result = {
+          ...candidate,
+          state: 'rejected',
+          operationId,
+          requestDigest,
+          reason: decision.reason,
+        }
+        this.recordDecision(repo, result)
+        return result
+      }
+      const text = await readFile(candidate.path, 'utf8')
+      const body = decision.kind === 'merge' ? decision.text : decode(text).body
+      if (body === undefined)
+        throw new LylflowError('INPUT', 'Merged text is required')
+      let result:
+        | { kind: 'written'; id: string; digest: string }
+        | { kind: 'conflict'; candidateId: string }
+      if (!this.limits.exclusive) {
+        const selected = decision.kind === 'accept' ? text : decision.text!
+        result = await this.queue.run(
+          repo,
+          new AbortController().signal,
+          async () => {
+            const current = await this.read(candidate.id)
+            if (
+              !current ||
+              current.digest !== expected ||
+              current.digest !== digest(selected)
+            )
+              throw new LylflowError(
+                'STALE',
+                'Save the selected full Markdown externally, then read and confirm its current revision',
+              )
+            const metadata = {
+              id: candidate.id,
+              title: current.title,
+              digest: current.digest,
+              bytes: Buffer.byteLength(selected),
+              links: [],
+              generation:
+                (this.store.get('wiki-generations', candidate.id, z.number()) ??
+                  0) + 1,
+            }
+            this.finishPending(candidate.id, { metadata })
+            return {
+              kind: 'written' as const,
+              id: candidate.id,
+              digest: current.digest,
+            }
+          },
+        )
+      } else
+        result = await this.writeIfRevision(
+          candidate.id,
+          expected ?? undefined,
+          candidate.title,
+          body,
+          operationId,
+          decision.kind === 'accept' ? text : decision.text,
+        )
+      if (result.kind === 'conflict')
+        throw new LylflowError(
+          'STALE',
+          'Page changed. Read its current revision before resolving.',
+        )
+      const resolved = {
+        ...candidate,
+        state: 'accepted',
+        operationId,
+        requestDigest,
+      }
+      await this.refreshProject(repo)
+      this.recordDecision(repo, resolved)
+      return resolved
+    })
+  }
+
+  linkConflict(repo: string, candidateId: string, taskId: string) {
+    const candidate = this.store.get('conflicts:' + repo, candidateId, Conflict)
+    if (!candidate)
+      throw new LylflowError('NOT_FOUND', 'Conflict candidate is missing')
+    this.store.put('conflicts:' + repo, candidateId, { ...candidate, taskId })
+  }
+
+  private recordDecision(repo: string, candidate: z.infer<typeof Conflict>) {
+    this.store.transaction(() => {
+      this.store.put('conflicts:' + repo, candidate.candidateId, candidate)
+      if (candidate.taskId)
+        this.store.put('wiki-conflict-resume', candidate.candidateId, {
+          repo,
+          candidateId: candidate.candidateId,
+        })
+    })
+  }
+
+  async resumeConflicts(): Promise<boolean> {
+    for (const row of this.store.page(
+      'wiki-conflict-resume',
+      '',
+      this.limits.pageSize,
+      this.pageBytes,
+    )) {
+      const ref = z
+        .object({ repo: z.string(), candidateId: z.string() })
+        .parse(row.value)
+      const candidate = this.store.get(
+        'conflicts:' + ref.repo,
+        ref.candidateId,
+        Conflict,
+      )
+      const task = candidate?.taskId
+        ? this.store.task(candidate.taskId)
+        : undefined
+      if (
+        !candidate ||
+        !task ||
+        ['completed', 'cancelled'].includes(task.state)
+      ) {
+        this.store.delete('wiki-conflict-resume', row.id)
+        continue
+      }
+      if (task.state !== 'blocked') continue
+      const rejected = candidate.state === 'rejected'
+      const current = await this.read(candidate.id)
+      if (!rejected && current) {
+        const compilation = this.store.get(
+          'compilations',
+          candidate.id,
+          z.record(z.string(), z.unknown()),
+        )
+        if (compilation)
+          this.store.put('compilations', candidate.id, {
+            ...compilation,
+            written: current.digest,
+          })
+        this.store.put('managed-pages', candidate.id, current.digest)
+      }
+      this.store.save(
+        {
+          ...task,
+          state: rejected ? 'cancelled' : (task.resumeAt ?? 'writing_wiki'),
+          attempts: 0,
+          nextAt: 0,
+          revision: task.revision + 1,
+          evidence: {
+            ...task.evidence,
+            knowledgeOutcome: rejected ? 'rejected' : 'resumed',
+          },
+        },
+        task.revision,
+      )
+      this.store.delete('wiki-conflict-resume', row.id)
+      return true
+    }
+    return false
+  }
+}
+
+const SavedPage = z
+  .object({
+    id: z.string(),
+    title: z.string(),
+    body: z.string().optional(),
+    digest: z.string(),
+    text: z.string().optional(),
+    frontmatter: z.record(z.string(), z.unknown()).optional(),
+  })
+  .transform((page) => ({
+    ...page,
+    body: page.body ?? (page.text ? decode(page.text).body : ''),
+  }))
+const Conflict = z.object({
+  candidateId: z.string(),
+  id: z.string(),
+  title: z.string(),
+  path: z.string(),
+  expected: z.string().nullable(),
+  state: z.string(),
+  operationId: z.string().optional(),
+  requestDigest: z.string().optional(),
+  inputDigest: z.string().optional(),
+  taskId: z.string().optional(),
+  reason: z.string().optional(),
+})

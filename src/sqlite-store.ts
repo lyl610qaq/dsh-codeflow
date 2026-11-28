@@ -1,6 +1,6 @@
 /** Paged SQLite persistence. Synchronous transactions serialize one Host's admissions. */
-import { DatabaseSync } from 'node:sqlite'
-import { mkdirSync } from 'node:fs'
+import { DatabaseSync, backup } from 'node:sqlite'
+import { mkdirSync, existsSync, renameSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { z } from 'zod'
 import { Task } from './store.ts'
@@ -13,29 +13,59 @@ export class SqliteStore {
     readonly maxRecordBytes = 1_048_576,
     cacheKiB = 4096,
   ) {
-    if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true })
-    this.db = new DatabaseSync(path)
     if (!Number.isSafeInteger(cacheKiB) || cacheKiB < 1)
       throw new LylflowError(
         'CONFIG',
         'SQLite cache budget must be a positive integer',
       )
+    if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true })
+    this.db = new DatabaseSync(path)
+    const version = Number(
+      this.db.prepare('PRAGMA user_version').get()?.user_version,
+    )
+    if (version > 2) {
+      this.db.close()
+      throw new LylflowError(
+        'VERSION',
+        'Database was written by a newer plugin',
+      )
+    }
+    try {
+      if (version === 1 && path !== ':memory:') {
+        const backup = path + '.v1-backup.sqlite'
+        if (!existsSync(backup)) {
+          const temporary = backup + '.' + crypto.randomUUID() + '.tmp'
+          this.db.prepare('VACUUM INTO ?').run(temporary)
+          renameSync(temporary, backup)
+        }
+        const reader = new DatabaseSync(backup, { readOnly: true })
+        try {
+          if (
+            reader.prepare('PRAGMA user_version').get()?.user_version !== 1 ||
+            reader.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok'
+          )
+            throw new LylflowError(
+              'BACKUP',
+              'The v1 database backup is invalid',
+            )
+        } finally {
+          reader.close()
+        }
+      }
+    } catch (error) {
+      this.db.close()
+      throw error
+    }
     this.db.exec(
       'PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA cache_size=-' +
         cacheKiB +
         ';',
     )
-    const row = this.db.prepare('PRAGMA user_version').get()
-    if (Number(row?.user_version) > 1)
-      throw new LylflowError(
-        'VERSION',
-        'Database was written by a newer plugin',
-      )
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS records (collection TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY(collection,id)) STRICT;
       CREATE TABLE IF NOT EXISTS active_imports (repo TEXT PRIMARY KEY, id TEXT NOT NULL) STRICT;
       CREATE INDEX IF NOT EXISTS runnable_tasks ON records(json_extract(value,'$.nextAt'),id) WHERE collection='tasks' AND json_extract(value,'$.state') NOT IN ('completed','blocked','cancelled');
-      PRAGMA user_version=1;
+      PRAGMA user_version=2;
     `)
   }
   /** @returns A parsed record, fetched only by its primary key. */
@@ -92,13 +122,29 @@ export class SqliteStore {
   pendingIds(limit: number, now = Date.now()): string[] {
     return this.db
       .prepare(
-        "SELECT id FROM records WHERE collection='tasks' AND json_extract(value,'$.state') NOT IN ('completed','blocked','cancelled') AND json_extract(value,'$.nextAt')<=? ORDER BY id LIMIT ?",
+        "SELECT id FROM records AS task WHERE collection='tasks' AND json_extract(value,'$.state') NOT IN ('completed','blocked','cancelled') AND json_extract(value,'$.nextAt')<=? AND (json_extract(value,'$.evidence.wikiSource') IS NULL OR NOT EXISTS (SELECT 1 FROM records AS paused WHERE paused.collection='wiki-paused' AND paused.id=json_extract(task.value,'$.target.repoId') AND paused.value='true')) ORDER BY id LIMIT ?",
       )
       .all(now, limit)
       .map((row) => String(row.id))
   }
   task(id: string): Task | undefined {
     return this.get('tasks', id, Task)
+  }
+  activeWikiTasks(): number {
+    return Number(
+      this.db
+        .prepare(
+          "SELECT count(*) AS count FROM records WHERE collection='tasks' AND json_extract(value,'$.evidence.wikiSource') IS NOT NULL AND json_extract(value,'$.state') NOT IN ('completed','cancelled')",
+        )
+        .get()?.count,
+    )
+  }
+  count(collection: string): number {
+    return Number(
+      this.db
+        .prepare('SELECT count(*) AS count FROM records WHERE collection=?')
+        .get(collection)?.count,
+    )
   }
   save(task: Task, expectedRevision?: number): void {
     this.transaction(() => {
@@ -144,5 +190,10 @@ export class SqliteStore {
   }
   close(): void {
     this.db.close()
+  }
+  /** Write a consistent SQLite snapshot before any migration copies files. */
+  async backup(path: string): Promise<void> {
+    mkdirSync(dirname(path), { recursive: true })
+    await backup(this.db, path)
   }
 }

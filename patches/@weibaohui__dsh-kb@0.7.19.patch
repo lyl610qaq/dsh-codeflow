@@ -1,0 +1,1499 @@
+diff --git a/client/bundle.js b/client/bundle.js
+index c311100018c4e917d0330c642d4a0468aaed58c5..29a88a850f868b16409223b43d29a8848ca977dc 100644
+--- a/client/bundle.js
++++ b/client/bundle.js
+@@ -37,8 +37,32 @@ window.__ModuleLoader__.load({
+     })()
+ 
+     const NS = 'dshKb'
++    function editorOperation(ref, revision, text) {
++      const key = JSON.stringify([revision, text])
++      if (!ref.current || ref.current.key !== key) ref.current = { key, id: crypto.randomUUID() }
++      return ref.current.id
++    }
++    async function projectStatus() {
++      const libraries = await fetchKbs()
++      const id = activeKbId || (libraries && libraries[0] && libraries[0].id)
++      if (!id) throw Error('Select a project knowledge base')
++      return fetch(`${API}/status?kb=${encodeURIComponent(id)}`)
++    }
++
+ 
+     const ZH = {
++      migrationRequired: '旧布局需要先运行 /wiki-migrate 完成迁移',
++      candidateMode: '外部可编辑模式，保存会保留为冲突候选',
++      indexPending: '正文已保存，等待索引',
++      indexFailed: '正文已保存，索引失败，后台会重试',
++      initializeWiki: '初始化 Wiki',
++      conflicts: '写入冲突',
++      acceptCandidate: '采纳候选',
++      mergeCandidate: '提交编辑后的正文',
++      rejectCandidate: '拒绝写入',
++      rejectionReason: '拒绝理由',
++      externalConfirm: '外部可编辑模式。请先在外部保存选定的完整正文，再刷新并确认当前版本',
++      loadMore: '继续加载',
+       // 通用
+       loading: '加载中…',
+       searching: '搜索中…',
+@@ -96,7 +120,7 @@ window.__ModuleLoader__.load({
+       editDocTitle: '编辑这篇正文（保存即写盘，自动进版本历史）',
+       editDocBtn: '✏️ 编辑',
+       docEditHintBold: '直接改 Markdown 正文。',
+-      docEditHint: '保存写入 wiki/，宿主监视会自动存一份版本快照（每页保留 50 份），改坏可回滚。',
++      docEditHint: '保存时核对读取版本，历史版本可在版本历史中恢复。保留数量由部署配置决定。',
+       docSavedHint: '✓ 已保存',
+       docSaveFail: '保存失败：',
+       docDirtyConfirm: '有未保存的改动，确定放弃？',
+@@ -152,7 +176,7 @@ window.__ModuleLoader__.load({
+       schemaSavedHint: '约定已保存 · 自动蒸馏与 agent 的下次加工即按新约定执行 ✅',
+       schemaSaveFail: '保存失败：',
+       schemaResetFail: '获取默认模板失败：',
+-      schemaHint: '：kb-bot 自动蒸馏与交互 agent 加工前都会先读它（最终权威），改完保存即生效，无需重启。各库约定互不影响，可按库定制页面规范、目录用途与加工流程。',
++      schemaHint: '：Lylflow 编译知识前会读取当前项目约定。保存后对后续编译生效，各项目约定独立。',
+       schemaHintBold: '这份约定只作用于当前知识库',
+       schemaNotExist: ' schema.md 当前不存在（曾被删除），保存后将按编辑框内容创建。',
+       // 历史视图
+@@ -218,7 +242,7 @@ window.__ModuleLoader__.load({
+       toastAskAiInserted: '已在新任务页填入问题,发送即让 agent 带检索回答 🤖',
+       toastAskAiCopied: '无法自动插入,问题已复制到剪贴板,请在输入框粘贴',
+       toastAskAiFail: '插入失败,请手动把问题粘贴到输入框',
+-      toastFeedbackSaved: '反馈已记入 wiki/meta/feedback.md ✅（可稍后 @ 给 agent 处理）',
++      toastFeedbackSaved: '反馈已保存到本项目的原始资料',
+       toastFeedbackAuto: '已交给 agent 后台处理 🤖 修完自动标 [done]（进度见蒸馏队列面板）',
+       toastFeedbackExecutorDownInserted: '执行器不可用,处理指令已写入输入框,发送即执行 ⚠️',
+       toastFeedbackExecutorDownCopied: '执行器不可用,指令已复制到剪贴板,请粘贴发送',
+@@ -273,6 +297,18 @@ window.__ModuleLoader__.load({
+     }
+ 
+     const EN = {
++      migrationRequired: 'Run /wiki-migrate before writing to this legacy layout',
++      candidateMode: 'External-edit mode. Saves are retained as conflict candidates.',
++      indexPending: 'Page saved. Indexing is pending.',
++      indexFailed: 'Page saved. Indexing failed and will retry.',
++      initializeWiki: 'Initialize Wiki',
++      conflicts: 'Write conflicts',
++      acceptCandidate: 'Accept candidate',
++      mergeCandidate: 'Save edited content',
++      rejectCandidate: 'Reject write',
++      rejectionReason: 'Reason for rejecting',
++      externalConfirm: 'External-edit mode. Save the selected complete document externally, then refresh and confirm its current revision.',
++      loadMore: 'Load more',
+       loading: 'Loading…',
+       searching: 'Searching…',
+       cancel: 'Cancel',
+@@ -324,7 +360,7 @@ window.__ModuleLoader__.load({
+       editDocTitle: 'Edit this page (saves to disk; a revision snapshot is kept)',
+       editDocBtn: '✏️ Edit',
+       docEditHintBold: 'Edit the Markdown source directly. ',
+-      docEditHint: 'Saving writes into wiki/; the host watcher keeps a revision snapshot (50 per page) so you can roll back.',
++      docEditHint: 'Saving checks the revision you read. Restore earlier content from version history. Retention follows deployment settings.',
+       docSavedHint: '✓ Saved',
+       docSaveFail: 'Save failed: ',
+       docDirtyConfirm: 'You have unsaved changes. Discard them?',
+@@ -378,7 +414,7 @@ window.__ModuleLoader__.load({
+       schemaSavedHint: 'Rules saved · auto-distill and the agent\'s next run will use them ✅',
+       schemaSaveFail: 'Save failed: ',
+       schemaResetFail: 'Failed to load default template: ',
+-      schemaHint: ': kb-bot auto-distill and interactive agents read it first (final authority); saving takes effect immediately, no restart. Rules are per library and independent — tailor page conventions, folder roles, and the processing flow per library.',
++      schemaHint: ': Lylflow reads the project rules before compiling knowledge. Saved changes apply to subsequent compilations. Each project has independent rules.',
+       schemaHintBold: 'These rules only apply to the current knowledge base',
+       schemaNotExist: ' schema.md does not exist yet (was deleted); saving creates it from the editor.',
+       historyPath: '🕐 Revision history of {rel} ({n})',
+@@ -439,7 +475,7 @@ window.__ModuleLoader__.load({
+       toastAskAiInserted: 'Question filled into the new-task page — send to let the agent answer with retrieval 🤖',
+       toastAskAiCopied: 'Could not insert automatically — question copied to clipboard; paste into the composer',
+       toastAskAiFail: 'Insert failed — paste the question into the composer manually',
+-      toastFeedbackSaved: 'Feedback logged to wiki/meta/feedback.md ✅ (you can @ an agent to process it later)',
++      toastFeedbackSaved: 'Feedback saved to this project’s raw sources',
+       toastFeedbackAuto: 'Handed to a background agent 🤖 marks [done] when fixed (progress in the distill queue panel)',
+       toastFeedbackExecutorDownInserted: 'Executor unavailable — instruction written into the composer; send to run ⚠️',
+       toastFeedbackExecutorDownCopied: 'Executor unavailable — instruction copied to clipboard; paste and send',
+@@ -538,7 +574,7 @@ window.__ModuleLoader__.load({
+     let composerScope = null
+     /** kb composer 槽随宿主视图渲染出的当前会话 id——「问 AI」用来确认视图已切到目标会话。 */
+     let kbLiveSessionId
+-    let activeKbId = 'main' // 当前浏览的知识库（图片/下载链接按它取文件）
++    let activeKbId = '' // 当前浏览的知识库（图片/下载链接按它取文件）
+     let kbsCache = null
+     async function fetchKbs(force) {
+       if (!force && kbsCache && Date.now() - kbsCache.at < 30000) return kbsCache.kbs
+@@ -572,7 +608,7 @@ window.__ModuleLoader__.load({
+     html[data-dsh-kb-active] .dshDesktopConversationSurface > *:not([data-dsh-kb-view]){display:none !important}
+     html[data-dsh-kb-active] .dsh-kb-view{display:flex;flex-direction:column;height:100%;overflow:hidden}
+     html[data-dsh-kb-active] .dsh-kb-view > .kb-trigger{display:none}
+-    .kb-page{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary)}
++    .kb-page{position:relative;flex:1;min-height:0;min-width:0;container-type:inline-size;display:flex;flex-direction:column;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary)}
+     .kb-head{display:flex;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid var(--dsw-alias-border-l2);flex:none;background:var(--dsw-alias-bg-layer-2)}
+     .kb-title{font-size:15px;font-weight:600;margin:0;display:flex;align-items:center;gap:8px;flex:none;white-space:nowrap}
+     .kb-root{font-size:11px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));font-family:var(--ds-font-family-code,ui-monospace,monospace);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+@@ -602,6 +638,13 @@ window.__ModuleLoader__.load({
+     .kb-item .at{flex:none;border:0;background:transparent;color:var(--dsw-alias-brand-primary);cursor:pointer;font-size:11px;padding:0 2px;opacity:0}
+     .kb-item:hover .at{opacity:1}
+     .kb-main{flex:1;min-width:0;overflow:auto;padding:20px 26px}
++    @container (max-width:600px){
++      .kb-head{flex-wrap:wrap;gap:8px;padding:10px}
++      .kb-search{flex:1 1 100%;order:9;width:auto;min-width:0}
++      .kb-body{flex-direction:column;min-width:0}
++      .kb-side{width:auto;max-height:30%;border-right:0;border-bottom:1px solid var(--dsw-alias-border-l2)}
++      .kb-main{min-height:0;padding:16px}
++    }
+     .kb-meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 6px}
+     .kb-chip{font-size:11px;line-height:1.6;border-radius:999px;padding:1px 10px;border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary)}
+     .kb-chip.title{color:var(--dsw-alias-brand-primary);border-color:color-mix(in srgb,var(--dsw-alias-brand-primary) 35%,var(--dsw-alias-border-l2));font-weight:600}
+@@ -768,7 +811,7 @@ window.__ModuleLoader__.load({
+           const target = m[3].trim()
+           nodes.push(h('a', {
+             className: 'kb-md-wikilink', key: key++, title: t('wikilinkTitle', { t: target }),
+-            onClick: (e) => { e.preventDefault(); nav({ kind: 'search', q: target }) },
++            onClick: (e) => { e.preventDefault(); nav(target.startsWith('projects/' + activeKbId + '/') ? { kind: 'doc', rel: 'wiki/' + target.slice(('projects/' + activeKbId + '/').length).split('|')[0] + '.md' } : { kind: 'search', q: target }) },
+           }, target))
+         } else if (m[5] !== undefined) {
+           nodes.push(h('img', { className: 'kb-md-img', key: key++, src: apiFile(normRel(m[6])), alt: m[5], loading: 'lazy' }))
+@@ -884,29 +927,80 @@ window.__ModuleLoader__.load({
+     }
+ 
+     /** 懒加载目录树（一个根节点段，如 wiki / raw）。 */
++
++    function PageMore({ url, cursor, onPage }) {
++      const [error, setError] = React.useState(null)
++      const [busy, setBusy] = React.useState(false)
++      if (!cursor) return null
++      return React.createElement('div', null,
++        error && React.createElement('div', { className: 'kb-err' }, error),
++        React.createElement('button', { className: 'kb-btn', disabled: busy, onClick: async () => {
++          setBusy(true)
++          try { const page = await readJson(await fetch(url + '&cursor=' + encodeURIComponent(cursor))); onPage(page); setError(null) }
++          catch (e) { setError(e.message) }
++          finally { setBusy(false) }
++        } }, t('loadMore')))
++    }
++    function ProjectConflicts({ kb, exclusive, onHint, onChanged }) {
++      const [state, setState] = React.useState({ items: [] })
++      const [candidate, setCandidate] = React.useState(null)
++      const [reason, setReason] = React.useState('')
++      const operation = React.useRef(null)
++      const url = `${API}/conflicts?kb=${encodeURIComponent(kb)}`
++      const load = () => fetch(url).then(readJson).then(setState).catch((e) => setState({ items: [], error: e.message }))
++      React.useEffect(() => { load() }, [kb])
++      const select = async (item) => {
++        try { setCandidate(await readJson(await fetch(`${API}/conflicts/file?kb=${encodeURIComponent(kb)}&candidateId=${encodeURIComponent(item.candidateId)}`))) }
++        catch (e) { onHint(e.message) }
++      }
++      const decide = async (kind) => {
++        const decision = { kind, text: kind === 'merge' ? candidate.text : undefined, reason }
++        try {
++          await readJson(await fetch(`${API}/conflicts/resolve?kb=${encodeURIComponent(kb)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ candidateId: candidate.candidateId, expectedDigest: candidate.currentDigest, operationId: editorOperation(operation, candidate.currentDigest, JSON.stringify(decision)), decision }) }))
++          setCandidate(null); load(); onChanged()
++        } catch (e) { onHint(e.message) }
++      }
++      const h = React.createElement
++      return h('div', { className: 'kb-md' },
++        h('button', { className: 'kb-btn', onClick: load }, t('refresh')),
++        state.error && h('div', { className: 'kb-err' }, state.error),
++        state.items.map((item) => h('button', { key: item.candidateId, className: 'kb-item', onClick: () => select(item) }, item.id + ' · ' + item.state)),
++        h(PageMore, { url, cursor: state.nextCursor, onPage: (page) => setState((old) => ({ ...page, items: old.items.concat(page.items) })) }),
++        candidate && h('div', null,
++          h('p', null, candidate.id),
++          !exclusive && h('p', null, t('externalConfirm')),
++          h('textarea', { className: 'kb-schema-ta', value: candidate.text, onChange: (event) => setCandidate({ ...candidate, text: event.target.value }) }),
++          h('input', { className: 'kb-search', placeholder: t('rejectionReason'), value: reason, onChange: (event) => setReason(event.target.value) }),
++          h('button', { className: 'kb-btn', onClick: () => select(candidate) }, t('refresh')),
++          h('button', { className: 'kb-btn', onClick: () => decide('accept') }, t('acceptCandidate')),
++          h('button', { className: 'kb-btn', onClick: () => decide('merge') }, t('mergeCandidate')),
++          h('button', { className: 'kb-btn danger', disabled: !reason.trim(), onClick: () => decide('reject') }, t('rejectCandidate'))))
++    }
++
+     function TreeSection(props) {
+       const h = React.createElement
+       const { rootRel, label, cur, onOpen, onAt, reloadTick, kb } = props
+-      const KBQ = `&kb=${encodeURIComponent(kb || 'main')}`
++      const KBQ = `&kb=${encodeURIComponent(kb || '')}`
+       const [entries, setEntries] = React.useState(null)
+       const [open, setOpen] = React.useState({})
+       const [kids, setKids] = React.useState({})
++      const [cursors, setCursors] = React.useState({})
+ 
+       React.useEffect(() => {
+         let alive = true
+         setEntries(null)
+         fetch(`${API}/tree?path=${encodeURIComponent(rootRel)}${KBQ}`)
+           .then(readJson)
+-          .then((d) => { if (alive) setEntries(d.entries || []) })
++          .then((d) => { if (alive) { setEntries(d.entries || []); setCursors({ [rootRel]: d.nextCursor }) } })
+           .catch(() => { if (alive) setEntries([]) })
+         return () => { alive = false }
+-      }, [rootRel, reloadTick])
++      }, [kb, rootRel, reloadTick])
+ 
+       const loadDir = (rel) => {
+         if (kids[rel]) return
+         fetch(`${API}/tree?path=${encodeURIComponent(rel)}${KBQ}`)
+           .then(readJson)
+-          .then((d) => setKids((k) => ({ ...k, [rel]: d.entries || [] })))
++          .then((d) => { setKids((k) => ({ ...k, [rel]: d.entries || [] })); setCursors((c) => ({ ...c, [rel]: d.nextCursor })) })
+           .catch(() => setKids((k) => ({ ...k, [rel]: [] })))
+       }
+ 
+@@ -939,6 +1033,7 @@ window.__ModuleLoader__.load({
+             ))
+           }
+         }
++        rows.push(h(PageMore, { key: rel + ':more', url: `${API}/tree?kb=${encodeURIComponent(kb)}&path=${encodeURIComponent(rel)}`, cursor: cursors[rel], onPage: (page) => { if (rel === rootRel) setEntries((old) => old.concat(page.entries)); else setKids((old) => ({ ...old, [rel]: old[rel].concat(page.entries) })); setCursors((old) => ({ ...old, [rel]: page.nextCursor })) } }))
+         return rows
+       }
+ 
+@@ -965,7 +1060,7 @@ window.__ModuleLoader__.load({
+ 
+       React.useEffect(() => {
+         let alive = true
+-        fetch(`${API}/doc?path=${encodeURIComponent('log.md')}&kb=${encodeURIComponent(kb || 'main')}`)
++        fetch(`${API}/doc?path=${encodeURIComponent('log.md')}&kb=${encodeURIComponent(kb || '')}`)
+           .then(readJson)
+           .then((d) => {
+             if (!alive) return
+@@ -1013,12 +1108,12 @@ window.__ModuleLoader__.load({
+       React.useEffect(() => {
+         let alive = true
+         setState({ status: 'loading' })
+-        fetch(`${API}/doc?path=${encodeURIComponent(rel)}&kb=${encodeURIComponent(kb || 'main')}`)
++        fetch(`${API}/doc?path=${encodeURIComponent(rel)}&kb=${encodeURIComponent(kb || '')}`)
+           .then(readJson)
+           .then((d) => { if (alive) setState({ status: 'ok', doc: d.doc }) })
+           .catch((e) => { if (alive) setState({ status: 'error', message: String((e && e.message) || e) }) })
+         return () => { alive = false }
+-      }, [rel, reloadTick])
++      }, [kb, rel, reloadTick])
+ 
+       if (state.status === 'loading') return h('div', { className: 'kb-spin' }, tt('loading'))
+       if (state.status === 'error') return h('div', { className: 'kb-err' }, tt('readFail') + state.message)
+@@ -1033,7 +1128,7 @@ window.__ModuleLoader__.load({
+       const openDel = async () => {
+         setDel({ refs: null })
+         try {
+-          const d = await readJson(await fetch(`${API}/search?q=${encodeURIComponent(stemOf(rel))}&kb=${encodeURIComponent(kb || 'main')}`))
++          const d = await readJson(await fetch(`${API}/search?q=${encodeURIComponent(stemOf(rel))}&kb=${encodeURIComponent(kb || '')}`))
+           const hits = (d.hits || []).map((x) => x.rel || x.path || '').filter((x) => x && x !== rel)
+           setDel({ refs: Array.from(new Set(hits)) })
+         } catch (e) { setDel({ refs: [] }) }
+@@ -1056,6 +1151,7 @@ window.__ModuleLoader__.load({
+ 
+       return h('div', null,
+         meta.length ? h('div', { className: 'kb-meta' }, meta) : null,
++        doc.indexStatus && h('p', { className: 'kb-schema-hint' }, tt(doc.indexStatus === 'failed' ? 'indexFailed' : 'indexPending')),
+         h('div', { className: 'kb-docbar' },
+           h('span', { className: 'kb-docpath', title: rel }, rel + (doc.size != null ? ' · ' + fmtSize(doc.size) : '') + (doc.mtime ? ' · ' + fmtTime(doc.mtime) : '')),
+           h('button', { className: 'kb-btn', onClick: () => onAt(rel) }, tt('docAtAgent')),
+@@ -1063,7 +1159,7 @@ window.__ModuleLoader__.load({
+           inWiki && isMd && props.onEdit ? h('button', { className: 'kb-btn', title: tt('editDocTitle'), onClick: () => props.onEdit(rel) }, tt('editDocBtn')) : null,
+           (inWiki || inRaw) && props.onDelete ? h('button', { className: 'kb-btn danger', title: tt('delDocTitle'), onClick: openDel }, tt('delDocBtn')) : null,
+           inWiki && isMd ? h('button', { className: 'kb-btn', title: tt('historyTitle'), onClick: () => onNav({ kind: 'history', rel }) }, tt('historyBtn')) : null,
+-          isMd && props.onFeedback ? h('button', { className: 'kb-btn', title: tt('feedbackTitle'), onClick: () => setFb({ note: '', ask: true }) }, tt('feedbackBtn')) : null,
++          inWiki && doc.canFeedback && props.onFeedback ? h('button', { className: 'kb-btn', title: tt('feedbackTitle'), onClick: () => setFb({ note: '', ask: true }) }, tt('feedbackBtn')) : null,
+           doc.kind !== 'binary' ? h('a', { className: 'kb-btn', style: { textDecoration: 'none' }, href: apiFile(rel, true), title: tt('downloadTitle') }, tt('downloadBtn')) : null,
+           doc.kind === 'binary' ? h('a', { className: 'kb-btn', style: { textDecoration: 'none' }, href: apiFile(rel, true) }, tt('downloadBinary')) : null,
+           inRaw ? h('label', { className: 'kb-btn', style: { cursor: 'pointer' }, title: tt('uploadToTitle', { dir: dirOf || 'raw' }) },
+@@ -1082,7 +1178,7 @@ window.__ModuleLoader__.load({
+                   del.refs.length > 8 ? h('span', null, '… 共 ' + del.refs.length + ' 处命中') : null),
+             h('div', { className: 'kb-modal-acts' },
+               h('button', { className: 'kb-btn', onClick: () => setDel(null) }, tt('cancel')),
+-              h('button', { className: 'kb-btn danger', onClick: () => { const r = rel; setDel(null); if (props.onDelete) props.onDelete(r) } }, tt('delGoBtn')),
++              h('button', { className: 'kb-btn danger', onClick: () => { const r = rel; setDel(null); if (props.onDelete) props.onDelete(r, doc.digest) } }, tt('delGoBtn')),
+             ),
+           ),
+         ),
+@@ -1101,7 +1197,7 @@ window.__ModuleLoader__.load({
+             ),
+             h('div', { className: 'kb-modal-acts' },
+               h('button', { className: 'kb-btn', onClick: () => setFb(null) }, tt('cancel')),
+-              h('button', { className: 'kb-btn primary', disabled: !fb.note.trim(), onClick: () => { const cur = fb; setFb(null); props.onFeedback(rel, cur.note.trim(), cur.ask) } }, tt('submit')),
++              h('button', { className: 'kb-btn primary', disabled: !fb.note.trim(), onClick: () => { const cur = fb; setFb(null); props.onFeedback(rel, cur.note.trim(), cur.ask, doc.digest) } }, tt('submit')),
+             ),
+           ),
+         ),
+@@ -1121,25 +1217,26 @@ window.__ModuleLoader__.load({
+       const tt = useT()
+       const { kb, kbName, onDone, onHint, onSaved } = props
+       const [state, setState] = React.useState({ status: 'loading' })
++      const operation = React.useRef(null)
+ 
+       React.useEffect(() => {
+         let alive = true
+         setState({ status: 'loading' })
+-        fetch(`${API}/schema?kb=${encodeURIComponent(kb || 'main')}`)
++        fetch(`${API}/schema?kb=${encodeURIComponent(kb || '')}`)
+           .then(readJson)
+-          .then((d) => { if (alive) setState({ status: 'ok', text: d.text, exists: d.exists !== false, dirty: false }) })
++          .then((d) => { if (alive) setState({ status: 'ok', text: d.text, digest: d.digest, exists: d.exists !== false, dirty: false }) })
+           .catch((e) => { if (alive) setState({ status: 'error', message: String((e && e.message) || e) }) })
+         return () => { alive = false }
+       }, [kb])
+ 
+       const save = async () => {
+         try {
+-          await readJson(await fetch(`${API}/schema?kb=${encodeURIComponent(kb || 'main')}`, {
++          const saved = await readJson(await fetch(`${API}/schema?kb=${encodeURIComponent(kb || '')}`, {
+             method: 'PUT',
+             headers: { 'content-type': 'application/json' },
+-            body: JSON.stringify({ text: state.text }),
++            body: JSON.stringify({ text: state.text, expectedDigest: state.digest, operationId: editorOperation(operation, state.digest, state.text) }),
+           }))
+-          setState((s) => ({ ...s, dirty: false, exists: true }))
++          setState((s) => ({ ...s, dirty: false, exists: true, digest: saved.digest }))
+           onHint(tt('schemaSavedHint'))
+           if (onSaved) onSaved()
+         } catch (e) { onHint(tt('schemaSaveFail') + ((e && e.message) || e)) }
+@@ -1147,7 +1244,7 @@ window.__ModuleLoader__.load({
+ 
+       const resetDefault = async () => {
+         try {
+-          const d = await readJson(await fetch(`${API}/schema/default`))
++          const d = await readJson(await fetch(`${API}/schema/default?kb=${encodeURIComponent(kb)}`))
+           setState((s) => ({ ...s, text: d.text, dirty: true }))
+         } catch (e) { onHint(tt('schemaResetFail') + ((e && e.message) || e)) }
+       }
+@@ -1187,25 +1284,26 @@ window.__ModuleLoader__.load({
+       const tt = useT()
+       const { rel, kb, onDone, onHint, onSaved } = props
+       const [state, setState] = React.useState({ status: 'loading' })
++      const operation = React.useRef(null)
+ 
+       React.useEffect(() => {
+         let alive = true
+         setState({ status: 'loading' })
+-        fetch(API + '/file?path=' + encodeURIComponent(rel) + '&kb=' + encodeURIComponent(kb || 'main'))
+-          .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text() })
+-          .then((text) => { if (alive) setState({ status: 'ok', text, dirty: false }) })
++        fetch(API + '/file?path=' + encodeURIComponent(rel) + '&kb=' + encodeURIComponent(kb || ''))
++          .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text().then((text) => ({ text, digest: (r.headers.get('etag') || '').replace(/^\"|\"$/g, '') })) })
++          .then((d) => { if (alive) setState({ status: 'ok', text: d.text, digest: d.digest, dirty: false }) })
+           .catch((e) => { if (alive) setState({ status: 'error', message: String((e && e.message) || e) }) })
+         return () => { alive = false }
+       }, [kb, rel])
+ 
+       const save = async () => {
+         try {
+-          await readJson(await fetch(API + '/doc?kb=' + encodeURIComponent(kb || 'main'), {
++          const saved = await readJson(await fetch(API + '/doc?kb=' + encodeURIComponent(kb || ''), {
+             method: 'PUT',
+             headers: { 'content-type': 'application/json' },
+-            body: JSON.stringify({ path: rel, text: state.text }),
++            body: JSON.stringify({ path: rel, text: state.text, expectedDigest: state.digest, operationId: editorOperation(operation, state.digest, state.text) }),
+           }))
+-          setState((s) => ({ ...s, dirty: false }))
++          setState((s) => ({ ...s, dirty: false, digest: saved.digest }))
+           onHint(tt('docSavedHint'))
+           if (onSaved) onSaved()
+           if (onDone) onDone()
+@@ -1245,9 +1343,9 @@ window.__ModuleLoader__.load({
+ 
+       const load = React.useCallback(() => {
+         setState((s) => ({ ...s, status: 'loading' }))
+-        fetch(`${API}/trash?kb=${encodeURIComponent(kb || 'main')}`)
++        fetch(`${API}/trash?kb=${encodeURIComponent(kb || '')}`)
+           .then(readJson)
+-          .then((d) => setState({ status: 'ok', items: d.items || [] }))
++          .then((d) => setState({ status: 'ok', items: d.items || [], digest: d.digest, nextCursor: d.nextCursor }))
+           .catch((e) => setState({ status: 'error', message: String((e && e.message) || e) }))
+       }, [kb])
+       React.useEffect(() => { load() }, [load])
+@@ -1255,8 +1353,8 @@ window.__ModuleLoader__.load({
+       const act = async (kind, it) => {
+         if (kind === 'purge' && !window.confirm(tt('trashPurgeConfirm', { name: it.rel }))) return
+         try {
+-          await readJson(await fetch(`${API}/trash/${kind}?kb=${encodeURIComponent(kb || 'main')}`, {
+-            method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ entry: it.entry }),
++          await readJson(await fetch(`${API}/trash/${kind}?kb=${encodeURIComponent(kb || '')}`, {
++            method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ entry: it.entry, expectedDigest: kind === 'restore' ? null : it.digest, operationId: crypto.randomUUID() }),
+           }))
+           onHint(kind === 'restore' ? tt('trashRestoredHint', { rel: it.rel }) : tt('trashPurgedHint', { rel: it.rel }))
+           if (onChanged) onChanged()
+@@ -1267,7 +1365,7 @@ window.__ModuleLoader__.load({
+       const purgeAll = async () => {
+         if (!window.confirm(tt('trashPurgeAllConfirm', { n: state.items.length }))) return
+         try {
+-          await readJson(await fetch(`${API}/trash/purge-all?kb=${encodeURIComponent(kb || 'main')}`, {
++          await readJson(await fetch(`${API}/trash/purge-all?kb=${encodeURIComponent(kb || '')}`, {
+             method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+           }))
+           onHint(tt('trashPurgedAllHint', { n: state.items.length }))
+@@ -1285,6 +1383,7 @@ window.__ModuleLoader__.load({
+           h('button', { className: 'kb-btn', onClick: load }, tt('refresh')),
+           state.items.length ? h('button', { className: 'kb-btn danger', onClick: purgeAll }, tt('trashPurgeAllBtn')) : null,
+         ),
++        h(PageMore, { url: `${API}/trash?kb=${encodeURIComponent(kb)}`, cursor: state.nextCursor, onPage: (page) => setState((old) => ({ ...old, items: old.items.concat(page.items), nextCursor: page.nextCursor })) }),
+         state.items.length === 0 ? h('div', { className: 'kb-empty' }, tt('trashEmpty')) : null,
+         state.items.map((it) => h('div', { key: it.entry, className: 'kb-docbar' },
+           h('span', { className: 'kb-docpath', title: it.entry }, it.rel),
+@@ -1306,16 +1405,16 @@ window.__ModuleLoader__.load({
+ 
+       const load = React.useCallback(() => {
+         setState({ status: 'loading' })
+-        fetch(`${API}/history?path=${encodeURIComponent(rel)}&kb=${encodeURIComponent(kb || 'main')}`)
++        fetch(`${API}/history?path=${encodeURIComponent(rel)}&kb=${encodeURIComponent(kb || '')}`)
+           .then(readJson)
+-          .then((d) => setState({ status: 'ok', items: d.items || [] }))
++          .then((d) => setState({ status: 'ok', items: d.items || [], digest: d.digest, nextCursor: d.nextCursor }))
+           .catch((e) => setState({ status: 'error', message: String((e && e.message) || e) }))
+       }, [rel, kb])
+       React.useEffect(() => { load() }, [load])
+ 
+       const view = async (ts) => {
+         try {
+-          const d = await readJson(await fetch(`${API}/history/file?path=${encodeURIComponent(rel)}&ts=${encodeURIComponent(ts)}&kb=${encodeURIComponent(kb || 'main')}`))
++          const d = await readJson(await fetch(`${API}/history/file?path=${encodeURIComponent(rel)}&ts=${encodeURIComponent(ts)}&kb=${encodeURIComponent(kb || '')}`))
+           setViewing({ ts, text: d.text })
+         } catch (e) { onHint(tt('historyReadFail') + ((e && e.message) || e)) }
+       }
+@@ -1323,9 +1422,9 @@ window.__ModuleLoader__.load({
+       const restore = async (ts) => {
+         if (!window.confirm(tt('historyRestoreConfirm', { rel, ts: ts.slice(0, 15) }))) return
+         try {
+-          await readJson(await fetch(`${API}/history/restore?kb=${encodeURIComponent(kb || 'main')}`, {
++          await readJson(await fetch(`${API}/history/restore?kb=${encodeURIComponent(kb || '')}`, {
+             method: 'POST', headers: { 'content-type': 'application/json' },
+-            body: JSON.stringify({ path: rel, ts }),
++            body: JSON.stringify({ path: rel, ts, expectedDigest: state.digest, operationId: crypto.randomUUID() }),
+           }))
+           onHint(tt('historyRestoredHint'))
+           onRestored()
+@@ -1346,6 +1445,7 @@ window.__ModuleLoader__.load({
+           h('button', { className: 'kb-btn', onClick: () => onNav({ kind: 'doc', rel }) }, tt('historyBack')),
+           h('button', { className: 'kb-btn', onClick: load }, tt('refresh')),
+         ),
++        h(PageMore, { url: `${API}/history?kb=${encodeURIComponent(kb)}&path=${encodeURIComponent(rel)}`, cursor: state.nextCursor, onPage: (page) => setState((old) => ({ ...old, items: old.items.concat(page.items), nextCursor: page.nextCursor })) }),
+         state.items.length === 0 ? h('div', { className: 'kb-empty' }, tt('historyEmpty')) : null,
+         viewing ? h('div', null,
+           h('div', { className: 'kb-docbar' },
+@@ -1377,21 +1477,22 @@ window.__ModuleLoader__.load({
+       React.useEffect(() => {
+         let alive = true
+         setState({ status: 'loading' })
+-        fetch(`${API}/search?q=${encodeURIComponent(q)}&kb=${encodeURIComponent(kb || 'main')}`)
++        fetch(`${API}/search?q=${encodeURIComponent(q)}&kb=${encodeURIComponent(kb || '')}`)
+           .then(readJson)
+           .then((d) => { if (alive) setState({ status: 'ok', data: d }) })
+           .catch((e) => { if (alive) setState({ status: 'error', message: String((e && e.message) || e) }) })
+         return () => { alive = false }
+-      }, [q])
++      }, [kb, q])
+ 
+       if (state.status === 'loading') return h('div', { className: 'kb-spin' }, tt('searching'))
+       if (state.status === 'error') return h('div', { className: 'kb-err' }, tt('searchFail') + state.message)
+       const d = state.data
+       const hits = d.hits || []
+-      if (!hits.length) return h('div', { className: 'kb-empty' }, tt('searchNoHit', { q }))
++      if (!hits.length && !d.nextCursor) return h('div', { className: 'kb-empty' }, tt('searchNoHit', { q }))
+       return h('div', null,
+         h('p', { style: { fontSize: 12, color: 'var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary))', margin: '0 0 12px' } },
+           tt('searchSummary', { hits: hits.length, scanned: d.scanned || 0, ms: d.durationMs || 0 })),
++        h(PageMore, { url: `${API}/search?kb=${encodeURIComponent(kb)}&q=${encodeURIComponent(q)}`, cursor: d.nextCursor, onPage: (page) => setState((old) => ({ status: 'ok', data: { ...page, hits: old.data.hits.concat(page.hits) } })) }),
+         hits.map((hit, i) => h('div', { className: 'kb-hit', key: i },
+           h('button', { className: 'kb-hit-file', onClick: () => onNav({ kind: 'doc', rel: hit.rel }) }, '📄', hit.rel),
+           h('button', { className: 'kb-item', style: { width: 'auto', display: 'inline-flex', marginLeft: 8, padding: '0 6px', fontSize: 11 }, onClick: () => onAt(hit.rel) }, '@'),
+@@ -1560,7 +1661,7 @@ window.__ModuleLoader__.load({
+     let kbRootCache = null // { root, at }
+     async function fetchKbRoot() {
+       if (kbRootCache && Date.now() - kbRootCache.at < 60000) return kbRootCache.root
+-      const root = await fetch(`${API}/status`).then(readJson).then((d) => d.root).catch(() => null)
++      const root = await projectStatus().then(readJson).then((d) => d.root).catch(() => null)
+       if (root) kbRootCache = { root, at: Date.now() }
+       return root
+     }
+@@ -1839,10 +1940,8 @@ window.__ModuleLoader__.load({
+       }
+       const waitObserver = new MutationObserver(tryPlace)
+       waitObserver.observe(document.body, { childList: true, subtree: true })
+-      const retry = setInterval(tryPlace, 2000)
+       tryPlace()
+       return () => {
+-        clearInterval(retry)
+         waitObserver.disconnect()
+         try { if (root) root.unmount() } catch {}
+         try { if (container) container.remove() } catch {}
+@@ -1885,14 +1984,6 @@ window.__ModuleLoader__.load({
+       }
+       applyLabel()
+       entry.addEventListener('click', () => { if (kbOpen) kbOpen() })
+-      const stats = entry.querySelector('.dsh-kb-entry-stats')
+-      const refreshStats = () => {
+-        fetch(`${API}/status`).then((r) => r.json()).then((d) => {
+-          if (stats && d && d.counts) stats.textContent = d.counts.wiki + ' | ' + d.counts.raw
+-        }).catch(() => {})
+-      }
+-      refreshStats()
+-      const poll = setInterval(refreshStats, 30000)
+       // 语言切换时刷新 DOM 入口文案：apply 里 ctx.locale.subscribe(notifyLocale) → localeListeners 回调 applyLabel
+       localeListeners.add(applyLabel)
+       let root
+@@ -1911,10 +2002,8 @@ window.__ModuleLoader__.load({
+       }
+       const waitObserver = new MutationObserver(() => tryPlace())
+       waitObserver.observe(document.body, { childList: true, subtree: true })
+-      const retry = setInterval(tryPlace, 2000)
+       tryPlace()
+       return () => {
+-        clearInterval(retry)
+         waitObserver.disconnect()
+         rootObserver.disconnect()
+         localeListeners.delete(applyLabel)
+@@ -2071,27 +2160,32 @@ window.__ModuleLoader__.load({
+       const [query, setQuery] = React.useState('')
+       const [error, setError] = React.useState(null)
+       const [toast, setToast] = React.useState(null)
++      const toastTimer = React.useRef(null)
++      React.useEffect(() => () => clearTimeout(toastTimer.current), [])
+       const [reloadTick, setReloadTick] = React.useState(0)
+       const [uploadTick, setUploadTick] = React.useState(0)
+       const [queueData, setQueueData] = React.useState(null)
+       const [kbs, setKbs] = React.useState(null)
+-      const [kbId, setKbId] = React.useState('main')
++      const [kbId, setKbId] = React.useState('')
++      const projectRef = React.useRef(kbId)
++      projectRef.current = kbId
+       const [adding, setAdding] = React.useState(null) // null | {name, root, kind}
+       const [busy, setBusy] = React.useState(false)
+ 
+       const fetchQueue = () => {
+-        fetch(`${API}/queue`)
++        fetch(`${API}/queue?kb=${encodeURIComponent(kbId)}`)
+           .then(readJson)
+-          .then((d) => setQueueData(d))
++          .then((d) => { if (projectRef.current === kbId) setQueueData(d) })
+           .catch(() => { /* 队列面板打开时自有错误提示；徽章静默 */ })
+       }
+ 
+       React.useEffect(() => {
+         if (!open) return undefined
+         fetchQueue()
+-        const timer = setInterval(fetchQueue, 2500)
++        if (!status || !status.pollMs) return undefined
++        const timer = setInterval(fetchQueue, status.pollMs)
+         return () => clearInterval(timer)
+-      }, [open])
++      }, [open, kbId, status && status.pollMs])
+ 
+       const queueAction = async (op, body) => {
+         try {
+@@ -2111,12 +2205,12 @@ window.__ModuleLoader__.load({
+         setError(null)
+         fetch(`${API}/status?kb=${encodeURIComponent(kbId)}`)
+           .then(readJson)
+-          .then((s) => { setStatus(s); setReloadTick((tk) => tk + 1) })
++          .then((s) => { if (projectRef.current === kbId) { setStatus(s); setReloadTick((tk) => tk + 1) } })
+           .catch((e) => setError(String((e && e.message) || e)))
+       }
+ 
+       React.useEffect(() => {
+-        if (open) { refresh(); fetchKbs(true).then((l) => setKbs(l || [])) }
++        if (open) { if (kbId) refresh(); fetchKbs(true).then((l) => { setKbs(l || []); if (l && l.length && !l.some((k) => k.id === kbId)) setKbId(l[0].id) }) }
+       }, [open, kbId])
+       React.useEffect(() => { activeKbId = kbId }, [kbId])
+ 
+@@ -2132,7 +2226,8 @@ window.__ModuleLoader__.load({
+ 
+       const showHint = (msg) => {
+         setToast(msg)
+-        setTimeout(() => setToast(null), 3500)
++        clearTimeout(toastTimer.current)
++        toastTimer.current = setTimeout(() => setToast(null), 3500)
+       }
+ 
+       const atRel = (rel) => {
+@@ -2170,23 +2265,16 @@ window.__ModuleLoader__.load({
+       }
+ 
+       // 页面反馈:记录进本库 wiki/meta/feedback.md;勾选自动处理时由后台会话执行,执行器缺席降级为写入输入框
+-      const submitFeedback = async (rel, note, auto) => {
++      const feedbackOperation = React.useRef(null)
++      const submitFeedback = async (rel, note, auto, expectedDigest) => {
+         try {
+           const d = await readJson(await fetch(`${API}/feedback?kb=${encodeURIComponent(kbId)}`, {
+             method: 'POST', headers: { 'content-type': 'application/json' },
+-            body: JSON.stringify({ path: rel, note, auto: auto === true }),
++            body: JSON.stringify({ path: rel, note, auto: auto === true, expectedDigest, operationId: editorOperation(feedbackOperation, JSON.stringify([kbId, rel, expectedDigest]), note + auto) }),
+           }))
+-          setReloadTick((tk) => tk + 1)
+-          if (!auto) { showHint(tt('toastFeedbackSaved')); return }
+-          if (d.run) { showHint(tt('toastFeedbackAuto')); return }
+-          // 执行器不可用：降级为 composer 指令
+-          const root = status && status.root ? String(status.root).replace(/\/+$/, '') : ''
+-          const instruction = tt('promptFeedback', { root, rel, note })
+-          setOpen(false)
+-          const r = insertTextViaDom(instruction)
+-          if (r !== true) { try { await navigator.clipboard.writeText(instruction) } catch {} }
+-          showHint(r === true ? tt('toastFeedbackExecutorDownInserted') : tt('toastFeedbackExecutorDownCopied'))
+-        } catch (e) { showHint(tt('toastFeedbackFail') + ((e && e.message) || e)) }
++          showHint(d.taskId || tt('toastFeedbackSaved'))
++          fetchQueue()
++        } catch (e) { showHint(tt('toastFeedbackFail') + e.message) }
+       }
+ 
+       const upload = async (dir, files) => {
+@@ -2216,7 +2304,7 @@ window.__ModuleLoader__.load({
+         try {
+           await readJson(await fetch(`${API}/kb/delete`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: k.id }) }))
+           fetchKbs(true).then((l) => setKbs(l || []))
+-          if (kbId === k.id) setKbId('main')
++          if (kbId === k.id) setKbId('')
+           setReloadTick((tk) => tk + 1)
+           showHint(tt('toastDelDone', { name: k.name }))
+         } catch (e) { showHint(tt('toastDelFail') + ((e && e.message) || e)) }
+@@ -2280,9 +2368,9 @@ window.__ModuleLoader__.load({
+         if (n.kind === 'search') setQuery(n.q)
+       }
+ 
+-      const delDoc = async (rel) => {
++      const delDoc = async (rel, expectedDigest) => {
+         try {
+-          await readJson(await fetch(`${API}/doc?path=${encodeURIComponent(rel)}&kb=${encodeURIComponent(kbId || 'main')}`, { method: 'DELETE' }))
++          await readJson(await fetch(`${API}/doc?path=${encodeURIComponent(rel)}&kb=${encodeURIComponent(kbId || '')}`, { method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ expectedDigest, operationId: crypto.randomUUID() }) }))
+           showHint(tt('deletedHint'))
+           setReloadTick((tk) => tk + 1)
+           setNav({ kind: 'doc', rel: 'index.md' })
+@@ -2324,6 +2412,8 @@ window.__ModuleLoader__.load({
+             }),
+             h('button', { className: 'kb-btn', title: tt('askAiTitle'), onClick: askAi }, tt('askAiBtn')),
+             h('span', { className: 'kb-root', title: status && status.root }, status && status.root ? status.root : ''),
++            status && status.migrationRequired && h('span', { className: 'kb-err' }, tt('migrationRequired')),
++            status && !status.exclusiveWiki && h('span', { className: 'kb-schema-hint' }, tt('candidateMode')),
+             queueBtn,
+             h('label', { className: 'kb-btn primary', style: { cursor: 'pointer' }, title: tt('uploadTitle') },
+               tt('uploadBtn'),
+@@ -2332,7 +2422,7 @@ window.__ModuleLoader__.load({
+                 onChange: (e) => { const fs = Array.from(e.target.files || []); e.target.value = ''; if (fs.length) upload(uploadTargetDir(), fs) },
+               }),
+             ),
+-            h('button', { className: 'kb-btn', onClick: refresh }, tt('refresh')),
++            h('button', { className: 'kb-btn', onClick: () => setNav({ kind: 'conflicts' }) }, tt('conflicts')), h('button', { className: 'kb-btn', onClick: refresh }, tt('refresh')), h('button', { className: 'kb-btn', disabled: !kbId || status && status.migrationRequired, onClick: async () => { try { const d = await readJson(await fetch(`${API}/initialize?kb=${encodeURIComponent(kbId)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })); showHint(d.taskId) } catch (e) { showHint(e.message) } } }, tt('initializeWiki')),
+             h('button', { className: 'kb-btn', onClick: () => setOpen(false) }, tt('close')),
+           ),
+           h('div', { className: 'kb-body' },
+@@ -2340,26 +2430,25 @@ window.__ModuleLoader__.load({
+               h('div', { className: 'kb-kbrow' },
+                 h('select', {
+                   className: 'kb-kbsel', value: kbs ? kbId : '', title: tt('switchKb'), 'aria-label': tt('switchKbAria'),
+-                  onChange: (e) => { setKbId(e.target.value); setNav({ kind: 'doc', rel: 'index.md' }) },
++                  onChange: (e) => { setKbId(e.target.value); setQueueData(null); setStatus(null); setNav({ kind: 'doc', rel: 'index.md' }) },
+                 },
+                   !kbs ? [h('option', { key: 'loading', value: '', disabled: true }, tt('kbLoading'))]
+                     : (kbs || []).map((k) => h('option', { key: k.id, value: k.id },
+                       (k.kind === 'produced' ? '📁 ' : '📚 ') + k.name)),
+                 ),
+-                h('button', { className: 'kb-kbbtn', title: tt('newKbTitle'), onClick: () => setAdding({ name: '', root: '', kind: 'material', distillEnabled: true }) }, '＋'),
+-                curKb && curKb.id !== 'main' ? h('button', { className: 'kb-kbbtn danger', title: tt('delKbTitle', { name: curKb.name }), onClick: () => delKb(curKb) }, '✕') : null,
+               ),
+               quick('index.md', tt('quickIndex'), '📖'),
+               quick('log.md', tt('quickLog'), '🧾'),
+               quick('schema.md', tt('quickSchema'), '📐'),
+               h('button', { className: 'kb-item', 'data-cur': nav.kind === 'trash', onClick: () => onNav({ kind: 'trash' }) },
+                 h('span', null, '🗑'), h('span', { className: 'nm' }, tt('trashBtn'))),
+-              h(TreeSection, { rootRel: 'wiki', label: tt('treeWiki'), kb: kbId, cur: nav.kind === 'doc' ? nav.rel : '', onOpen: (rel) => onNav({ kind: 'doc', rel }), onAt: atRel, reloadTick }),
+-              h(TreeSection, { rootRel: 'raw', label: tt('treeRaw'), kb: kbId, cur: nav.kind === 'doc' ? nav.rel : '', onOpen: (rel) => onNav({ kind: 'doc', rel }), onAt: atRel, onUpload: upload, reloadTick }),
++              h(TreeSection, { key: kbId + ':wiki', rootRel: 'wiki', label: tt('treeWiki'), kb: kbId, cur: nav.kind === 'doc' ? nav.rel : '', onOpen: (rel) => onNav({ kind: 'doc', rel }), onAt: atRel, reloadTick }),
++              h(TreeSection, { key: kbId + ':raw', rootRel: 'raw', label: tt('treeRaw'), kb: kbId, cur: nav.kind === 'doc' ? nav.rel : '', onOpen: (rel) => onNav({ kind: 'doc', rel }), onAt: atRel, onUpload: upload, reloadTick }),
+             ),
+             h('div', { className: 'kb-main' },
+               error && h('div', { className: 'kb-err' }, error),
+-              !error && nav.kind === 'doc' && h(DocView, { rel: nav.rel, root: status && status.root, kb: kbId, onNav, onAt: atRel, onUpload: upload, reloadTick, uploadTick, onFeedback: submitFeedback, onEditSchema: nav.rel === 'schema.md' ? () => onNav({ kind: 'schema-edit' }) : null, onEdit: (rel) => onNav({ kind: 'doc-edit', rel }), onDelete: delDoc }),
++              !error && nav.kind === 'conflicts' && h(ProjectConflicts, { key: kbId, kb: kbId, exclusive: status && status.exclusiveWiki, onHint: showHint, onChanged: refresh }),
++              !error && nav.kind === 'doc' && h(DocView, { key: kbId, rel: nav.rel, root: status && status.root, kb: kbId, onNav, onAt: atRel, onUpload: upload, reloadTick, uploadTick, onFeedback: submitFeedback, onEditSchema: nav.rel === 'schema.md' ? () => onNav({ kind: 'schema-edit' }) : null, onEdit: (rel) => onNav({ kind: 'doc-edit', rel }), onDelete: delDoc }),
+               !error && nav.kind === 'history' && h(HistoryView, { rel: nav.rel, kb: kbId, onNav, onHint: showHint, onRestored: () => setReloadTick((tk) => tk + 1) }),
+               !error && nav.kind === 'schema-edit' && h(SchemaEditor, {
+                 kb: kbId, kbName: curKb && curKb.name, onHint: showHint,
+@@ -2374,8 +2463,8 @@ window.__ModuleLoader__.load({
+ 
+               !error && nav.kind === 'trash' && h(TrashView, {
+                 kb: kbId, onNav, onHint: showHint, onChanged: () => setReloadTick((tk) => tk + 1),
+-              }),          !error && nav.kind === 'search' && h(SearchView, { q: nav.q, kb: kbId, onNav, onAt: atRel }),
+-              !error && nav.kind === 'queue' && h(QueueView, { data: queueData, kbs, onToggleDistill: toggleDistill, onAction: queueAction, onNav, onHint: showHint }),
++              }),          !error && nav.kind === 'search' && h(SearchView, { key: kbId, q: nav.q, kb: kbId, onNav, onAt: atRel }),
++              !error && nav.kind === 'queue' && h(React.Fragment, null, h(PageMore, { url: `${API}/queue?kb=${encodeURIComponent(kbId)}`, cursor: queueData && queueData.nextCursor, onPage: (page) => setQueueData((old) => ({ ...page, items: old.items.concat(page.items) })) }), h(QueueView, { data: queueData, kbs, onToggleDistill: toggleDistill, onAction: queueAction, onNav, onHint: showHint })),
+             ),
+           ),
+         ),
+@@ -2429,7 +2518,7 @@ window.__ModuleLoader__.load({
+               // 语言切换由 locale 服务回调 notifyLocale：自增 localeVersion（驱动 useT/useSyncExternalStore 重渲染）
+               // + 通知 localeListeners（DOM 入口 applyLabel 等）。必须以方法调用 ctx.locale.subscribe(fn) 触发，
+               // 裸赋值 localeSubscribe = ctx.locale.subscribe 会丢 this、回调时 this.listeners 抛 TypeError（0.7.7 回归）。
+-              try { ctx.locale.subscribe(notifyLocale) } catch (e) { console.error('[dsh-kb] locale subscribe:', e) }
++              try { const release = ctx.locale.subscribe(notifyLocale); if (typeof release === 'function') ctx.effect(() => release, 'Wiki locale subscription') } catch (e) { console.error('[dsh-kb] locale subscribe:', e) }
+               // 立即通知一次：让已挂载的 DOM 入口和 CSS 变量用 bound（而非兜底词典）刷新
+               notifyLocale()
+             }
+@@ -2456,20 +2545,6 @@ window.__ModuleLoader__.load({
+           }
+         } catch (e) { console.error('[dsh-kb] sidebar entry:', e) }
+ 
+-        // 设置页「知识库」区块（自动蒸馏配置）
+-        try {
+-          ctx.slots.inject('settings.section', () => ctx.slots.register({
+-            name: 'settings.section',
+-            id: '@weibaohui/dsh-kb',
+-            order: 65,
+-            locale: NS,
+-            label: () => t('settingsLabel'),
+-            inject: () => ({}),
+-          }, function KbSettingsSlot() {
+-            return React.createElement(KbSettingsSection)
+-          }))
+-        } catch (e) { console.error('[dsh-kb] settings section inject:', e) }
+-
+         // 对话框「+ 知识库」按钮（composer 工具行）：动态 inject（静态列服务会拖住插件激活）
+         try {
+           composerScope = null
+diff --git a/client/index.js b/client/index.js
+index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..79a6eb619febba25d363b7fbf8f200e32152f2e3 100644
+--- a/client/index.js
++++ b/client/index.js
+@@ -27,8 +27,32 @@ const API = (() => {
+ })()
+ 
+ const NS = 'dshKb'
++function editorOperation(ref, revision, text) {
++  const key = JSON.stringify([revision, text])
++  if (!ref.current || ref.current.key !== key) ref.current = { key, id: crypto.randomUUID() }
++  return ref.current.id
++}
++async function projectStatus() {
++  const libraries = await fetchKbs()
++  const id = activeKbId || (libraries && libraries[0] && libraries[0].id)
++  if (!id) throw Error('Select a project knowledge base')
++  return fetch(`${API}/status?kb=${encodeURIComponent(id)}`)
++}
++
+ 
+ const ZH = {
++  migrationRequired: '旧布局需要先运行 /wiki-migrate 完成迁移',
++  candidateMode: '外部可编辑模式，保存会保留为冲突候选',
++  indexPending: '正文已保存，等待索引',
++  indexFailed: '正文已保存，索引失败，后台会重试',
++  initializeWiki: '初始化 Wiki',
++  conflicts: '写入冲突',
++  acceptCandidate: '采纳候选',
++  mergeCandidate: '提交编辑后的正文',
++  rejectCandidate: '拒绝写入',
++  rejectionReason: '拒绝理由',
++  externalConfirm: '外部可编辑模式。请先在外部保存选定的完整正文，再刷新并确认当前版本',
++  loadMore: '继续加载',
+   // 通用
+   loading: '加载中…',
+   searching: '搜索中…',
+@@ -86,7 +110,7 @@ const ZH = {
+   editDocTitle: '编辑这篇正文（保存即写盘，自动进版本历史）',
+   editDocBtn: '✏️ 编辑',
+   docEditHintBold: '直接改 Markdown 正文。',
+-  docEditHint: '保存写入 wiki/，宿主监视会自动存一份版本快照（每页保留 50 份），改坏可回滚。',
++  docEditHint: '保存时核对读取版本，历史版本可在版本历史中恢复。保留数量由部署配置决定。',
+   docSavedHint: '✓ 已保存',
+   docSaveFail: '保存失败：',
+   docDirtyConfirm: '有未保存的改动，确定放弃？',
+@@ -142,7 +166,7 @@ const ZH = {
+   schemaSavedHint: '约定已保存 · 自动蒸馏与 agent 的下次加工即按新约定执行 ✅',
+   schemaSaveFail: '保存失败：',
+   schemaResetFail: '获取默认模板失败：',
+-  schemaHint: '：kb-bot 自动蒸馏与交互 agent 加工前都会先读它（最终权威），改完保存即生效，无需重启。各库约定互不影响，可按库定制页面规范、目录用途与加工流程。',
++  schemaHint: '：Lylflow 编译知识前会读取当前项目约定。保存后对后续编译生效，各项目约定独立。',
+   schemaHintBold: '这份约定只作用于当前知识库',
+   schemaNotExist: ' schema.md 当前不存在（曾被删除），保存后将按编辑框内容创建。',
+   // 历史视图
+@@ -208,7 +232,7 @@ const ZH = {
+   toastAskAiInserted: '已在新任务页填入问题,发送即让 agent 带检索回答 🤖',
+   toastAskAiCopied: '无法自动插入,问题已复制到剪贴板,请在输入框粘贴',
+   toastAskAiFail: '插入失败,请手动把问题粘贴到输入框',
+-  toastFeedbackSaved: '反馈已记入 wiki/meta/feedback.md ✅（可稍后 @ 给 agent 处理）',
++  toastFeedbackSaved: '反馈已保存到本项目的原始资料',
+   toastFeedbackAuto: '已交给 agent 后台处理 🤖 修完自动标 [done]（进度见蒸馏队列面板）',
+   toastFeedbackExecutorDownInserted: '执行器不可用,处理指令已写入输入框,发送即执行 ⚠️',
+   toastFeedbackExecutorDownCopied: '执行器不可用,指令已复制到剪贴板,请粘贴发送',
+@@ -263,6 +287,18 @@ const ZH = {
+ }
+ 
+ const EN = {
++  migrationRequired: 'Run /wiki-migrate before writing to this legacy layout',
++  candidateMode: 'External-edit mode. Saves are retained as conflict candidates.',
++  indexPending: 'Page saved. Indexing is pending.',
++  indexFailed: 'Page saved. Indexing failed and will retry.',
++  initializeWiki: 'Initialize Wiki',
++  conflicts: 'Write conflicts',
++  acceptCandidate: 'Accept candidate',
++  mergeCandidate: 'Save edited content',
++  rejectCandidate: 'Reject write',
++  rejectionReason: 'Reason for rejecting',
++  externalConfirm: 'External-edit mode. Save the selected complete document externally, then refresh and confirm its current revision.',
++  loadMore: 'Load more',
+   loading: 'Loading…',
+   searching: 'Searching…',
+   cancel: 'Cancel',
+@@ -314,7 +350,7 @@ const EN = {
+   editDocTitle: 'Edit this page (saves to disk; a revision snapshot is kept)',
+   editDocBtn: '✏️ Edit',
+   docEditHintBold: 'Edit the Markdown source directly. ',
+-  docEditHint: 'Saving writes into wiki/; the host watcher keeps a revision snapshot (50 per page) so you can roll back.',
++  docEditHint: 'Saving checks the revision you read. Restore earlier content from version history. Retention follows deployment settings.',
+   docSavedHint: '✓ Saved',
+   docSaveFail: 'Save failed: ',
+   docDirtyConfirm: 'You have unsaved changes. Discard them?',
+@@ -368,7 +404,7 @@ const EN = {
+   schemaSavedHint: 'Rules saved · auto-distill and the agent\'s next run will use them ✅',
+   schemaSaveFail: 'Save failed: ',
+   schemaResetFail: 'Failed to load default template: ',
+-  schemaHint: ': kb-bot auto-distill and interactive agents read it first (final authority); saving takes effect immediately, no restart. Rules are per library and independent — tailor page conventions, folder roles, and the processing flow per library.',
++  schemaHint: ': Lylflow reads the project rules before compiling knowledge. Saved changes apply to subsequent compilations. Each project has independent rules.',
+   schemaHintBold: 'These rules only apply to the current knowledge base',
+   schemaNotExist: ' schema.md does not exist yet (was deleted); saving creates it from the editor.',
+   historyPath: '🕐 Revision history of {rel} ({n})',
+@@ -429,7 +465,7 @@ const EN = {
+   toastAskAiInserted: 'Question filled into the new-task page — send to let the agent answer with retrieval 🤖',
+   toastAskAiCopied: 'Could not insert automatically — question copied to clipboard; paste into the composer',
+   toastAskAiFail: 'Insert failed — paste the question into the composer manually',
+-  toastFeedbackSaved: 'Feedback logged to wiki/meta/feedback.md ✅ (you can @ an agent to process it later)',
++  toastFeedbackSaved: 'Feedback saved to this project’s raw sources',
+   toastFeedbackAuto: 'Handed to a background agent 🤖 marks [done] when fixed (progress in the distill queue panel)',
+   toastFeedbackExecutorDownInserted: 'Executor unavailable — instruction written into the composer; send to run ⚠️',
+   toastFeedbackExecutorDownCopied: 'Executor unavailable — instruction copied to clipboard; paste and send',
+@@ -528,7 +564,7 @@ let uiWorkspaceSvc = null
+ let composerScope = null
+ /** kb composer 槽随宿主视图渲染出的当前会话 id——「问 AI」用来确认视图已切到目标会话。 */
+ let kbLiveSessionId
+-let activeKbId = 'main' // 当前浏览的知识库（图片/下载链接按它取文件）
++let activeKbId = '' // 当前浏览的知识库（图片/下载链接按它取文件）
+ let kbsCache = null
+ async function fetchKbs(force) {
+   if (!force && kbsCache && Date.now() - kbsCache.at < 30000) return kbsCache.kbs
+@@ -562,7 +598,7 @@ html[data-dsh-kb-active] [class*="centerCol"] > *:not([data-dsh-kb-view]),
+ html[data-dsh-kb-active] .dshDesktopConversationSurface > *:not([data-dsh-kb-view]){display:none !important}
+ html[data-dsh-kb-active] .dsh-kb-view{display:flex;flex-direction:column;height:100%;overflow:hidden}
+ html[data-dsh-kb-active] .dsh-kb-view > .kb-trigger{display:none}
+-.kb-page{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary)}
++.kb-page{position:relative;flex:1;min-height:0;min-width:0;container-type:inline-size;display:flex;flex-direction:column;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary)}
+ .kb-head{display:flex;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid var(--dsw-alias-border-l2);flex:none;background:var(--dsw-alias-bg-layer-2)}
+ .kb-title{font-size:15px;font-weight:600;margin:0;display:flex;align-items:center;gap:8px;flex:none;white-space:nowrap}
+ .kb-root{font-size:11px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));font-family:var(--ds-font-family-code,ui-monospace,monospace);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+@@ -592,6 +628,13 @@ html[data-dsh-kb-active] .dsh-kb-view > .kb-trigger{display:none}
+ .kb-item .at{flex:none;border:0;background:transparent;color:var(--dsw-alias-brand-primary);cursor:pointer;font-size:11px;padding:0 2px;opacity:0}
+ .kb-item:hover .at{opacity:1}
+ .kb-main{flex:1;min-width:0;overflow:auto;padding:20px 26px}
++@container (max-width:600px){
++  .kb-head{flex-wrap:wrap;gap:8px;padding:10px}
++  .kb-search{flex:1 1 100%;order:9;width:auto;min-width:0}
++  .kb-body{flex-direction:column;min-width:0}
++  .kb-side{width:auto;max-height:30%;border-right:0;border-bottom:1px solid var(--dsw-alias-border-l2)}
++  .kb-main{min-height:0;padding:16px}
++}
+ .kb-meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 6px}
+ .kb-chip{font-size:11px;line-height:1.6;border-radius:999px;padding:1px 10px;border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary)}
+ .kb-chip.title{color:var(--dsw-alias-brand-primary);border-color:color-mix(in srgb,var(--dsw-alias-brand-primary) 35%,var(--dsw-alias-border-l2));font-weight:600}
+@@ -758,7 +801,7 @@ function renderInline(text, nav) {
+       const target = m[3].trim()
+       nodes.push(h('a', {
+         className: 'kb-md-wikilink', key: key++, title: t('wikilinkTitle', { t: target }),
+-        onClick: (e) => { e.preventDefault(); nav({ kind: 'search', q: target }) },
++        onClick: (e) => { e.preventDefault(); nav(target.startsWith('projects/' + activeKbId + '/') ? { kind: 'doc', rel: 'wiki/' + target.slice(('projects/' + activeKbId + '/').length).split('|')[0] + '.md' } : { kind: 'search', q: target }) },
+       }, target))
+     } else if (m[5] !== undefined) {
+       nodes.push(h('img', { className: 'kb-md-img', key: key++, src: apiFile(normRel(m[6])), alt: m[5], loading: 'lazy' }))
+@@ -874,29 +917,80 @@ function HitLine(props) {
+ }
+ 
+ /** 懒加载目录树（一个根节点段，如 wiki / raw）。 */
++
++function PageMore({ url, cursor, onPage }) {
++  const [error, setError] = React.useState(null)
++  const [busy, setBusy] = React.useState(false)
++  if (!cursor) return null
++  return React.createElement('div', null,
++    error && React.createElement('div', { className: 'kb-err' }, error),
++    React.createElement('button', { className: 'kb-btn', disabled: busy, onClick: async () => {
++      setBusy(true)
++      try { const page = await readJson(await fetch(url + '&cursor=' + encodeURIComponent(cursor))); onPage(page); setError(null) }
++      catch (e) { setError(e.message) }
++      finally { setBusy(false) }
++    } }, t('loadMore')))
++}
++function ProjectConflicts({ kb, exclusive, onHint, onChanged }) {
++  const [state, setState] = React.useState({ items: [] })
++  const [candidate, setCandidate] = React.useState(null)
++  const [reason, setReason] = React.useState('')
++  const operation = React.useRef(null)
++  const url = `${API}/conflicts?kb=${encodeURIComponent(kb)}`
++  const load = () => fetch(url).then(readJson).then(setState).catch((e) => setState({ items: [], error: e.message }))
++  React.useEffect(() => { load() }, [kb])
++  const select = async (item) => {
++    try { setCandidate(await readJson(await fetch(`${API}/conflicts/file?kb=${encodeURIComponent(kb)}&candidateId=${encodeURIComponent(item.candidateId)}`))) }
++    catch (e) { onHint(e.message) }
++  }
++  const decide = async (kind) => {
++    const decision = { kind, text: kind === 'merge' ? candidate.text : undefined, reason }
++    try {
++      await readJson(await fetch(`${API}/conflicts/resolve?kb=${encodeURIComponent(kb)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ candidateId: candidate.candidateId, expectedDigest: candidate.currentDigest, operationId: editorOperation(operation, candidate.currentDigest, JSON.stringify(decision)), decision }) }))
++      setCandidate(null); load(); onChanged()
++    } catch (e) { onHint(e.message) }
++  }
++  const h = React.createElement
++  return h('div', { className: 'kb-md' },
++    h('button', { className: 'kb-btn', onClick: load }, t('refresh')),
++    state.error && h('div', { className: 'kb-err' }, state.error),
++    state.items.map((item) => h('button', { key: item.candidateId, className: 'kb-item', onClick: () => select(item) }, item.id + ' · ' + item.state)),
++    h(PageMore, { url, cursor: state.nextCursor, onPage: (page) => setState((old) => ({ ...page, items: old.items.concat(page.items) })) }),
++    candidate && h('div', null,
++      h('p', null, candidate.id),
++      !exclusive && h('p', null, t('externalConfirm')),
++      h('textarea', { className: 'kb-schema-ta', value: candidate.text, onChange: (event) => setCandidate({ ...candidate, text: event.target.value }) }),
++      h('input', { className: 'kb-search', placeholder: t('rejectionReason'), value: reason, onChange: (event) => setReason(event.target.value) }),
++      h('button', { className: 'kb-btn', onClick: () => select(candidate) }, t('refresh')),
++      h('button', { className: 'kb-btn', onClick: () => decide('accept') }, t('acceptCandidate')),
++      h('button', { className: 'kb-btn', onClick: () => decide('merge') }, t('mergeCandidate')),
++      h('button', { className: 'kb-btn danger', disabled: !reason.trim(), onClick: () => decide('reject') }, t('rejectCandidate'))))
++}
++
+ function TreeSection(props) {
+   const h = React.createElement
+   const { rootRel, label, cur, onOpen, onAt, reloadTick, kb } = props
+-  const KBQ = `&kb=${encodeURIComponent(kb || 'main')}`
++  const KBQ = `&kb=${encodeURIComponent(kb || '')}`
+   const [entries, setEntries] = React.useState(null)
+   const [open, setOpen] = React.useState({})
+   const [kids, setKids] = React.useState({})
++  const [cursors, setCursors] = React.useState({})
+ 
+   React.useEffect(() => {
+     let alive = true
+     setEntries(null)
+     fetch(`${API}/tree?path=${encodeURIComponent(rootRel)}${KBQ}`)
+       .then(readJson)
+-      .then((d) => { if (alive) setEntries(d.entries || []) })
++      .then((d) => { if (alive) { setEntries(d.entries || []); setCursors({ [rootRel]: d.nextCursor }) } })
+       .catch(() => { if (alive) setEntries([]) })
+     return () => { alive = false }
+-  }, [rootRel, reloadTick])
++  }, [kb, rootRel, reloadTick])
+ 
+   const loadDir = (rel) => {
+     if (kids[rel]) return
+     fetch(`${API}/tree?path=${encodeURIComponent(rel)}${KBQ}`)
+       .then(readJson)
+-      .then((d) => setKids((k) => ({ ...k, [rel]: d.entries || [] })))
++      .then((d) => { setKids((k) => ({ ...k, [rel]: d.entries || [] })); setCursors((c) => ({ ...c, [rel]: d.nextCursor })) })
+       .catch(() => setKids((k) => ({ ...k, [rel]: [] })))
+   }
+ 
+@@ -929,6 +1023,7 @@ function TreeSection(props) {
+         ))
+       }
+     }
++    rows.push(h(PageMore, { key: rel + ':more', url: `${API}/tree?kb=${encodeURIComponent(kb)}&path=${encodeURIComponent(rel)}`, cursor: cursors[rel], onPage: (page) => { if (rel === rootRel) setEntries((old) => old.concat(page.entries)); else setKids((old) => ({ ...old, [rel]: old[rel].concat(page.entries) })); setCursors((old) => ({ ...old, [rel]: page.nextCursor })) } }))
+     return rows
+   }
+ 
+@@ -955,7 +1050,7 @@ function RecentUpdates(props) {
+ 
+   React.useEffect(() => {
+     let alive = true
+-    fetch(`${API}/doc?path=${encodeURIComponent('log.md')}&kb=${encodeURIComponent(kb || 'main')}`)
++    fetch(`${API}/doc?path=${encodeURIComponent('log.md')}&kb=${encodeURIComponent(kb || '')}`)
+       .then(readJson)
+       .then((d) => {
+         if (!alive) return
+@@ -1003,12 +1098,12 @@ function DocView(props) {
+   React.useEffect(() => {
+     let alive = true
+     setState({ status: 'loading' })
+-    fetch(`${API}/doc?path=${encodeURIComponent(rel)}&kb=${encodeURIComponent(kb || 'main')}`)
++    fetch(`${API}/doc?path=${encodeURIComponent(rel)}&kb=${encodeURIComponent(kb || '')}`)
+       .then(readJson)
+       .then((d) => { if (alive) setState({ status: 'ok', doc: d.doc }) })
+       .catch((e) => { if (alive) setState({ status: 'error', message: String((e && e.message) || e) }) })
+     return () => { alive = false }
+-  }, [rel, reloadTick])
++  }, [kb, rel, reloadTick])
+ 
+   if (state.status === 'loading') return h('div', { className: 'kb-spin' }, tt('loading'))
+   if (state.status === 'error') return h('div', { className: 'kb-err' }, tt('readFail') + state.message)
+@@ -1023,7 +1118,7 @@ function DocView(props) {
+   const openDel = async () => {
+     setDel({ refs: null })
+     try {
+-      const d = await readJson(await fetch(`${API}/search?q=${encodeURIComponent(stemOf(rel))}&kb=${encodeURIComponent(kb || 'main')}`))
++      const d = await readJson(await fetch(`${API}/search?q=${encodeURIComponent(stemOf(rel))}&kb=${encodeURIComponent(kb || '')}`))
+       const hits = (d.hits || []).map((x) => x.rel || x.path || '').filter((x) => x && x !== rel)
+       setDel({ refs: Array.from(new Set(hits)) })
+     } catch (e) { setDel({ refs: [] }) }
+@@ -1046,6 +1141,7 @@ function DocView(props) {
+ 
+   return h('div', null,
+     meta.length ? h('div', { className: 'kb-meta' }, meta) : null,
++    doc.indexStatus && h('p', { className: 'kb-schema-hint' }, tt(doc.indexStatus === 'failed' ? 'indexFailed' : 'indexPending')),
+     h('div', { className: 'kb-docbar' },
+       h('span', { className: 'kb-docpath', title: rel }, rel + (doc.size != null ? ' · ' + fmtSize(doc.size) : '') + (doc.mtime ? ' · ' + fmtTime(doc.mtime) : '')),
+       h('button', { className: 'kb-btn', onClick: () => onAt(rel) }, tt('docAtAgent')),
+@@ -1053,7 +1149,7 @@ function DocView(props) {
+       inWiki && isMd && props.onEdit ? h('button', { className: 'kb-btn', title: tt('editDocTitle'), onClick: () => props.onEdit(rel) }, tt('editDocBtn')) : null,
+       (inWiki || inRaw) && props.onDelete ? h('button', { className: 'kb-btn danger', title: tt('delDocTitle'), onClick: openDel }, tt('delDocBtn')) : null,
+       inWiki && isMd ? h('button', { className: 'kb-btn', title: tt('historyTitle'), onClick: () => onNav({ kind: 'history', rel }) }, tt('historyBtn')) : null,
+-      isMd && props.onFeedback ? h('button', { className: 'kb-btn', title: tt('feedbackTitle'), onClick: () => setFb({ note: '', ask: true }) }, tt('feedbackBtn')) : null,
++      inWiki && doc.canFeedback && props.onFeedback ? h('button', { className: 'kb-btn', title: tt('feedbackTitle'), onClick: () => setFb({ note: '', ask: true }) }, tt('feedbackBtn')) : null,
+       doc.kind !== 'binary' ? h('a', { className: 'kb-btn', style: { textDecoration: 'none' }, href: apiFile(rel, true), title: tt('downloadTitle') }, tt('downloadBtn')) : null,
+       doc.kind === 'binary' ? h('a', { className: 'kb-btn', style: { textDecoration: 'none' }, href: apiFile(rel, true) }, tt('downloadBinary')) : null,
+       inRaw ? h('label', { className: 'kb-btn', style: { cursor: 'pointer' }, title: tt('uploadToTitle', { dir: dirOf || 'raw' }) },
+@@ -1072,7 +1168,7 @@ function DocView(props) {
+               del.refs.length > 8 ? h('span', null, '… 共 ' + del.refs.length + ' 处命中') : null),
+         h('div', { className: 'kb-modal-acts' },
+           h('button', { className: 'kb-btn', onClick: () => setDel(null) }, tt('cancel')),
+-          h('button', { className: 'kb-btn danger', onClick: () => { const r = rel; setDel(null); if (props.onDelete) props.onDelete(r) } }, tt('delGoBtn')),
++          h('button', { className: 'kb-btn danger', onClick: () => { const r = rel; setDel(null); if (props.onDelete) props.onDelete(r, doc.digest) } }, tt('delGoBtn')),
+         ),
+       ),
+     ),
+@@ -1091,7 +1187,7 @@ function DocView(props) {
+         ),
+         h('div', { className: 'kb-modal-acts' },
+           h('button', { className: 'kb-btn', onClick: () => setFb(null) }, tt('cancel')),
+-          h('button', { className: 'kb-btn primary', disabled: !fb.note.trim(), onClick: () => { const cur = fb; setFb(null); props.onFeedback(rel, cur.note.trim(), cur.ask) } }, tt('submit')),
++          h('button', { className: 'kb-btn primary', disabled: !fb.note.trim(), onClick: () => { const cur = fb; setFb(null); props.onFeedback(rel, cur.note.trim(), cur.ask, doc.digest) } }, tt('submit')),
+         ),
+       ),
+     ),
+@@ -1111,25 +1207,26 @@ function SchemaEditor(props) {
+   const tt = useT()
+   const { kb, kbName, onDone, onHint, onSaved } = props
+   const [state, setState] = React.useState({ status: 'loading' })
++  const operation = React.useRef(null)
+ 
+   React.useEffect(() => {
+     let alive = true
+     setState({ status: 'loading' })
+-    fetch(`${API}/schema?kb=${encodeURIComponent(kb || 'main')}`)
++    fetch(`${API}/schema?kb=${encodeURIComponent(kb || '')}`)
+       .then(readJson)
+-      .then((d) => { if (alive) setState({ status: 'ok', text: d.text, exists: d.exists !== false, dirty: false }) })
++      .then((d) => { if (alive) setState({ status: 'ok', text: d.text, digest: d.digest, exists: d.exists !== false, dirty: false }) })
+       .catch((e) => { if (alive) setState({ status: 'error', message: String((e && e.message) || e) }) })
+     return () => { alive = false }
+   }, [kb])
+ 
+   const save = async () => {
+     try {
+-      await readJson(await fetch(`${API}/schema?kb=${encodeURIComponent(kb || 'main')}`, {
++      const saved = await readJson(await fetch(`${API}/schema?kb=${encodeURIComponent(kb || '')}`, {
+         method: 'PUT',
+         headers: { 'content-type': 'application/json' },
+-        body: JSON.stringify({ text: state.text }),
++        body: JSON.stringify({ text: state.text, expectedDigest: state.digest, operationId: editorOperation(operation, state.digest, state.text) }),
+       }))
+-      setState((s) => ({ ...s, dirty: false, exists: true }))
++      setState((s) => ({ ...s, dirty: false, exists: true, digest: saved.digest }))
+       onHint(tt('schemaSavedHint'))
+       if (onSaved) onSaved()
+     } catch (e) { onHint(tt('schemaSaveFail') + ((e && e.message) || e)) }
+@@ -1137,7 +1234,7 @@ function SchemaEditor(props) {
+ 
+   const resetDefault = async () => {
+     try {
+-      const d = await readJson(await fetch(`${API}/schema/default`))
++      const d = await readJson(await fetch(`${API}/schema/default?kb=${encodeURIComponent(kb)}`))
+       setState((s) => ({ ...s, text: d.text, dirty: true }))
+     } catch (e) { onHint(tt('schemaResetFail') + ((e && e.message) || e)) }
+   }
+@@ -1177,25 +1274,26 @@ function DocEditor(props) {
+   const tt = useT()
+   const { rel, kb, onDone, onHint, onSaved } = props
+   const [state, setState] = React.useState({ status: 'loading' })
++  const operation = React.useRef(null)
+ 
+   React.useEffect(() => {
+     let alive = true
+     setState({ status: 'loading' })
+-    fetch(API + '/file?path=' + encodeURIComponent(rel) + '&kb=' + encodeURIComponent(kb || 'main'))
+-      .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text() })
+-      .then((text) => { if (alive) setState({ status: 'ok', text, dirty: false }) })
++    fetch(API + '/file?path=' + encodeURIComponent(rel) + '&kb=' + encodeURIComponent(kb || ''))
++      .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text().then((text) => ({ text, digest: (r.headers.get('etag') || '').replace(/^\"|\"$/g, '') })) })
++      .then((d) => { if (alive) setState({ status: 'ok', text: d.text, digest: d.digest, dirty: false }) })
+       .catch((e) => { if (alive) setState({ status: 'error', message: String((e && e.message) || e) }) })
+     return () => { alive = false }
+   }, [kb, rel])
+ 
+   const save = async () => {
+     try {
+-      await readJson(await fetch(API + '/doc?kb=' + encodeURIComponent(kb || 'main'), {
++      const saved = await readJson(await fetch(API + '/doc?kb=' + encodeURIComponent(kb || ''), {
+         method: 'PUT',
+         headers: { 'content-type': 'application/json' },
+-        body: JSON.stringify({ path: rel, text: state.text }),
++        body: JSON.stringify({ path: rel, text: state.text, expectedDigest: state.digest, operationId: editorOperation(operation, state.digest, state.text) }),
+       }))
+-      setState((s) => ({ ...s, dirty: false }))
++      setState((s) => ({ ...s, dirty: false, digest: saved.digest }))
+       onHint(tt('docSavedHint'))
+       if (onSaved) onSaved()
+       if (onDone) onDone()
+@@ -1235,9 +1333,9 @@ function TrashView(props) {
+ 
+   const load = React.useCallback(() => {
+     setState((s) => ({ ...s, status: 'loading' }))
+-    fetch(`${API}/trash?kb=${encodeURIComponent(kb || 'main')}`)
++    fetch(`${API}/trash?kb=${encodeURIComponent(kb || '')}`)
+       .then(readJson)
+-      .then((d) => setState({ status: 'ok', items: d.items || [] }))
++      .then((d) => setState({ status: 'ok', items: d.items || [], digest: d.digest, nextCursor: d.nextCursor }))
+       .catch((e) => setState({ status: 'error', message: String((e && e.message) || e) }))
+   }, [kb])
+   React.useEffect(() => { load() }, [load])
+@@ -1245,8 +1343,8 @@ function TrashView(props) {
+   const act = async (kind, it) => {
+     if (kind === 'purge' && !window.confirm(tt('trashPurgeConfirm', { name: it.rel }))) return
+     try {
+-      await readJson(await fetch(`${API}/trash/${kind}?kb=${encodeURIComponent(kb || 'main')}`, {
+-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ entry: it.entry }),
++      await readJson(await fetch(`${API}/trash/${kind}?kb=${encodeURIComponent(kb || '')}`, {
++        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ entry: it.entry, expectedDigest: kind === 'restore' ? null : it.digest, operationId: crypto.randomUUID() }),
+       }))
+       onHint(kind === 'restore' ? tt('trashRestoredHint', { rel: it.rel }) : tt('trashPurgedHint', { rel: it.rel }))
+       if (onChanged) onChanged()
+@@ -1257,7 +1355,7 @@ function TrashView(props) {
+   const purgeAll = async () => {
+     if (!window.confirm(tt('trashPurgeAllConfirm', { n: state.items.length }))) return
+     try {
+-      await readJson(await fetch(`${API}/trash/purge-all?kb=${encodeURIComponent(kb || 'main')}`, {
++      await readJson(await fetch(`${API}/trash/purge-all?kb=${encodeURIComponent(kb || '')}`, {
+         method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+       }))
+       onHint(tt('trashPurgedAllHint', { n: state.items.length }))
+@@ -1275,6 +1373,7 @@ function TrashView(props) {
+       h('button', { className: 'kb-btn', onClick: load }, tt('refresh')),
+       state.items.length ? h('button', { className: 'kb-btn danger', onClick: purgeAll }, tt('trashPurgeAllBtn')) : null,
+     ),
++    h(PageMore, { url: `${API}/trash?kb=${encodeURIComponent(kb)}`, cursor: state.nextCursor, onPage: (page) => setState((old) => ({ ...old, items: old.items.concat(page.items), nextCursor: page.nextCursor })) }),
+     state.items.length === 0 ? h('div', { className: 'kb-empty' }, tt('trashEmpty')) : null,
+     state.items.map((it) => h('div', { key: it.entry, className: 'kb-docbar' },
+       h('span', { className: 'kb-docpath', title: it.entry }, it.rel),
+@@ -1296,16 +1395,16 @@ function HistoryView(props) {
+ 
+   const load = React.useCallback(() => {
+     setState({ status: 'loading' })
+-    fetch(`${API}/history?path=${encodeURIComponent(rel)}&kb=${encodeURIComponent(kb || 'main')}`)
++    fetch(`${API}/history?path=${encodeURIComponent(rel)}&kb=${encodeURIComponent(kb || '')}`)
+       .then(readJson)
+-      .then((d) => setState({ status: 'ok', items: d.items || [] }))
++      .then((d) => setState({ status: 'ok', items: d.items || [], digest: d.digest, nextCursor: d.nextCursor }))
+       .catch((e) => setState({ status: 'error', message: String((e && e.message) || e) }))
+   }, [rel, kb])
+   React.useEffect(() => { load() }, [load])
+ 
+   const view = async (ts) => {
+     try {
+-      const d = await readJson(await fetch(`${API}/history/file?path=${encodeURIComponent(rel)}&ts=${encodeURIComponent(ts)}&kb=${encodeURIComponent(kb || 'main')}`))
++      const d = await readJson(await fetch(`${API}/history/file?path=${encodeURIComponent(rel)}&ts=${encodeURIComponent(ts)}&kb=${encodeURIComponent(kb || '')}`))
+       setViewing({ ts, text: d.text })
+     } catch (e) { onHint(tt('historyReadFail') + ((e && e.message) || e)) }
+   }
+@@ -1313,9 +1412,9 @@ function HistoryView(props) {
+   const restore = async (ts) => {
+     if (!window.confirm(tt('historyRestoreConfirm', { rel, ts: ts.slice(0, 15) }))) return
+     try {
+-      await readJson(await fetch(`${API}/history/restore?kb=${encodeURIComponent(kb || 'main')}`, {
++      await readJson(await fetch(`${API}/history/restore?kb=${encodeURIComponent(kb || '')}`, {
+         method: 'POST', headers: { 'content-type': 'application/json' },
+-        body: JSON.stringify({ path: rel, ts }),
++        body: JSON.stringify({ path: rel, ts, expectedDigest: state.digest, operationId: crypto.randomUUID() }),
+       }))
+       onHint(tt('historyRestoredHint'))
+       onRestored()
+@@ -1336,6 +1435,7 @@ function HistoryView(props) {
+       h('button', { className: 'kb-btn', onClick: () => onNav({ kind: 'doc', rel }) }, tt('historyBack')),
+       h('button', { className: 'kb-btn', onClick: load }, tt('refresh')),
+     ),
++    h(PageMore, { url: `${API}/history?kb=${encodeURIComponent(kb)}&path=${encodeURIComponent(rel)}`, cursor: state.nextCursor, onPage: (page) => setState((old) => ({ ...old, items: old.items.concat(page.items), nextCursor: page.nextCursor })) }),
+     state.items.length === 0 ? h('div', { className: 'kb-empty' }, tt('historyEmpty')) : null,
+     viewing ? h('div', null,
+       h('div', { className: 'kb-docbar' },
+@@ -1367,21 +1467,22 @@ function SearchView(props) {
+   React.useEffect(() => {
+     let alive = true
+     setState({ status: 'loading' })
+-    fetch(`${API}/search?q=${encodeURIComponent(q)}&kb=${encodeURIComponent(kb || 'main')}`)
++    fetch(`${API}/search?q=${encodeURIComponent(q)}&kb=${encodeURIComponent(kb || '')}`)
+       .then(readJson)
+       .then((d) => { if (alive) setState({ status: 'ok', data: d }) })
+       .catch((e) => { if (alive) setState({ status: 'error', message: String((e && e.message) || e) }) })
+     return () => { alive = false }
+-  }, [q])
++  }, [kb, q])
+ 
+   if (state.status === 'loading') return h('div', { className: 'kb-spin' }, tt('searching'))
+   if (state.status === 'error') return h('div', { className: 'kb-err' }, tt('searchFail') + state.message)
+   const d = state.data
+   const hits = d.hits || []
+-  if (!hits.length) return h('div', { className: 'kb-empty' }, tt('searchNoHit', { q }))
++  if (!hits.length && !d.nextCursor) return h('div', { className: 'kb-empty' }, tt('searchNoHit', { q }))
+   return h('div', null,
+     h('p', { style: { fontSize: 12, color: 'var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary))', margin: '0 0 12px' } },
+       tt('searchSummary', { hits: hits.length, scanned: d.scanned || 0, ms: d.durationMs || 0 })),
++    h(PageMore, { url: `${API}/search?kb=${encodeURIComponent(kb)}&q=${encodeURIComponent(q)}`, cursor: d.nextCursor, onPage: (page) => setState((old) => ({ status: 'ok', data: { ...page, hits: old.data.hits.concat(page.hits) } })) }),
+     hits.map((hit, i) => h('div', { className: 'kb-hit', key: i },
+       h('button', { className: 'kb-hit-file', onClick: () => onNav({ kind: 'doc', rel: hit.rel }) }, '📄', hit.rel),
+       h('button', { className: 'kb-item', style: { width: 'auto', display: 'inline-flex', marginLeft: 8, padding: '0 6px', fontSize: 11 }, onClick: () => onAt(hit.rel) }, '@'),
+@@ -1550,7 +1651,7 @@ function insertComposerText(composerScope, sessionId, input, text) {
+ let kbRootCache = null // { root, at }
+ async function fetchKbRoot() {
+   if (kbRootCache && Date.now() - kbRootCache.at < 60000) return kbRootCache.root
+-  const root = await fetch(`${API}/status`).then(readJson).then((d) => d.root).catch(() => null)
++  const root = await projectStatus().then(readJson).then((d) => d.root).catch(() => null)
+   if (root) kbRootCache = { root, at: Date.now() }
+   return root
+ }
+@@ -1829,10 +1930,8 @@ function mountKbView(RDClient) {
+   }
+   const waitObserver = new MutationObserver(tryPlace)
+   waitObserver.observe(document.body, { childList: true, subtree: true })
+-  const retry = setInterval(tryPlace, 2000)
+   tryPlace()
+   return () => {
+-    clearInterval(retry)
+     waitObserver.disconnect()
+     try { if (root) root.unmount() } catch {}
+     try { if (container) container.remove() } catch {}
+@@ -1875,14 +1974,6 @@ html[data-dsh-kb-active] .dsh-kb-entry{background:var(--dsw-active,rgba(128,128,
+   }
+   applyLabel()
+   entry.addEventListener('click', () => { if (kbOpen) kbOpen() })
+-  const stats = entry.querySelector('.dsh-kb-entry-stats')
+-  const refreshStats = () => {
+-    fetch(`${API}/status`).then((r) => r.json()).then((d) => {
+-      if (stats && d && d.counts) stats.textContent = d.counts.wiki + ' | ' + d.counts.raw
+-    }).catch(() => {})
+-  }
+-  refreshStats()
+-  const poll = setInterval(refreshStats, 30000)
+   // 语言切换时刷新 DOM 入口文案：apply 里 ctx.locale.subscribe(notifyLocale) → localeListeners 回调 applyLabel
+   localeListeners.add(applyLabel)
+   let root
+@@ -1901,10 +1992,8 @@ html[data-dsh-kb-active] .dsh-kb-entry{background:var(--dsw-active,rgba(128,128,
+   }
+   const waitObserver = new MutationObserver(() => tryPlace())
+   waitObserver.observe(document.body, { childList: true, subtree: true })
+-  const retry = setInterval(tryPlace, 2000)
+   tryPlace()
+   return () => {
+-    clearInterval(retry)
+     waitObserver.disconnect()
+     rootObserver.disconnect()
+     localeListeners.delete(applyLabel)
+@@ -2061,27 +2150,32 @@ function KbPage() {
+   const [query, setQuery] = React.useState('')
+   const [error, setError] = React.useState(null)
+   const [toast, setToast] = React.useState(null)
++  const toastTimer = React.useRef(null)
++  React.useEffect(() => () => clearTimeout(toastTimer.current), [])
+   const [reloadTick, setReloadTick] = React.useState(0)
+   const [uploadTick, setUploadTick] = React.useState(0)
+   const [queueData, setQueueData] = React.useState(null)
+   const [kbs, setKbs] = React.useState(null)
+-  const [kbId, setKbId] = React.useState('main')
++  const [kbId, setKbId] = React.useState('')
++  const projectRef = React.useRef(kbId)
++  projectRef.current = kbId
+   const [adding, setAdding] = React.useState(null) // null | {name, root, kind}
+   const [busy, setBusy] = React.useState(false)
+ 
+   const fetchQueue = () => {
+-    fetch(`${API}/queue`)
++    fetch(`${API}/queue?kb=${encodeURIComponent(kbId)}`)
+       .then(readJson)
+-      .then((d) => setQueueData(d))
++      .then((d) => { if (projectRef.current === kbId) setQueueData(d) })
+       .catch(() => { /* 队列面板打开时自有错误提示；徽章静默 */ })
+   }
+ 
+   React.useEffect(() => {
+     if (!open) return undefined
+     fetchQueue()
+-    const timer = setInterval(fetchQueue, 2500)
++    if (!status || !status.pollMs) return undefined
++    const timer = setInterval(fetchQueue, status.pollMs)
+     return () => clearInterval(timer)
+-  }, [open])
++  }, [open, kbId, status && status.pollMs])
+ 
+   const queueAction = async (op, body) => {
+     try {
+@@ -2101,12 +2195,12 @@ function KbPage() {
+     setError(null)
+     fetch(`${API}/status?kb=${encodeURIComponent(kbId)}`)
+       .then(readJson)
+-      .then((s) => { setStatus(s); setReloadTick((tk) => tk + 1) })
++      .then((s) => { if (projectRef.current === kbId) { setStatus(s); setReloadTick((tk) => tk + 1) } })
+       .catch((e) => setError(String((e && e.message) || e)))
+   }
+ 
+   React.useEffect(() => {
+-    if (open) { refresh(); fetchKbs(true).then((l) => setKbs(l || [])) }
++    if (open) { if (kbId) refresh(); fetchKbs(true).then((l) => { setKbs(l || []); if (l && l.length && !l.some((k) => k.id === kbId)) setKbId(l[0].id) }) }
+   }, [open, kbId])
+   React.useEffect(() => { activeKbId = kbId }, [kbId])
+ 
+@@ -2122,7 +2216,8 @@ function KbPage() {
+ 
+   const showHint = (msg) => {
+     setToast(msg)
+-    setTimeout(() => setToast(null), 3500)
++    clearTimeout(toastTimer.current)
++    toastTimer.current = setTimeout(() => setToast(null), 3500)
+   }
+ 
+   const atRel = (rel) => {
+@@ -2160,23 +2255,16 @@ function KbPage() {
+   }
+ 
+   // 页面反馈:记录进本库 wiki/meta/feedback.md;勾选自动处理时由后台会话执行,执行器缺席降级为写入输入框
+-  const submitFeedback = async (rel, note, auto) => {
++  const feedbackOperation = React.useRef(null)
++  const submitFeedback = async (rel, note, auto, expectedDigest) => {
+     try {
+       const d = await readJson(await fetch(`${API}/feedback?kb=${encodeURIComponent(kbId)}`, {
+         method: 'POST', headers: { 'content-type': 'application/json' },
+-        body: JSON.stringify({ path: rel, note, auto: auto === true }),
++        body: JSON.stringify({ path: rel, note, auto: auto === true, expectedDigest, operationId: editorOperation(feedbackOperation, JSON.stringify([kbId, rel, expectedDigest]), note + auto) }),
+       }))
+-      setReloadTick((tk) => tk + 1)
+-      if (!auto) { showHint(tt('toastFeedbackSaved')); return }
+-      if (d.run) { showHint(tt('toastFeedbackAuto')); return }
+-      // 执行器不可用：降级为 composer 指令
+-      const root = status && status.root ? String(status.root).replace(/\/+$/, '') : ''
+-      const instruction = tt('promptFeedback', { root, rel, note })
+-      setOpen(false)
+-      const r = insertTextViaDom(instruction)
+-      if (r !== true) { try { await navigator.clipboard.writeText(instruction) } catch {} }
+-      showHint(r === true ? tt('toastFeedbackExecutorDownInserted') : tt('toastFeedbackExecutorDownCopied'))
+-    } catch (e) { showHint(tt('toastFeedbackFail') + ((e && e.message) || e)) }
++      showHint(d.taskId || tt('toastFeedbackSaved'))
++      fetchQueue()
++    } catch (e) { showHint(tt('toastFeedbackFail') + e.message) }
+   }
+ 
+   const upload = async (dir, files) => {
+@@ -2206,7 +2294,7 @@ function KbPage() {
+     try {
+       await readJson(await fetch(`${API}/kb/delete`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: k.id }) }))
+       fetchKbs(true).then((l) => setKbs(l || []))
+-      if (kbId === k.id) setKbId('main')
++      if (kbId === k.id) setKbId('')
+       setReloadTick((tk) => tk + 1)
+       showHint(tt('toastDelDone', { name: k.name }))
+     } catch (e) { showHint(tt('toastDelFail') + ((e && e.message) || e)) }
+@@ -2270,9 +2358,9 @@ function KbPage() {
+     if (n.kind === 'search') setQuery(n.q)
+   }
+ 
+-  const delDoc = async (rel) => {
++  const delDoc = async (rel, expectedDigest) => {
+     try {
+-      await readJson(await fetch(`${API}/doc?path=${encodeURIComponent(rel)}&kb=${encodeURIComponent(kbId || 'main')}`, { method: 'DELETE' }))
++      await readJson(await fetch(`${API}/doc?path=${encodeURIComponent(rel)}&kb=${encodeURIComponent(kbId || '')}`, { method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ expectedDigest, operationId: crypto.randomUUID() }) }))
+       showHint(tt('deletedHint'))
+       setReloadTick((tk) => tk + 1)
+       setNav({ kind: 'doc', rel: 'index.md' })
+@@ -2314,6 +2402,8 @@ function KbPage() {
+         }),
+         h('button', { className: 'kb-btn', title: tt('askAiTitle'), onClick: askAi }, tt('askAiBtn')),
+         h('span', { className: 'kb-root', title: status && status.root }, status && status.root ? status.root : ''),
++        status && status.migrationRequired && h('span', { className: 'kb-err' }, tt('migrationRequired')),
++        status && !status.exclusiveWiki && h('span', { className: 'kb-schema-hint' }, tt('candidateMode')),
+         queueBtn,
+         h('label', { className: 'kb-btn primary', style: { cursor: 'pointer' }, title: tt('uploadTitle') },
+           tt('uploadBtn'),
+@@ -2322,7 +2412,7 @@ function KbPage() {
+             onChange: (e) => { const fs = Array.from(e.target.files || []); e.target.value = ''; if (fs.length) upload(uploadTargetDir(), fs) },
+           }),
+         ),
+-        h('button', { className: 'kb-btn', onClick: refresh }, tt('refresh')),
++        h('button', { className: 'kb-btn', onClick: () => setNav({ kind: 'conflicts' }) }, tt('conflicts')), h('button', { className: 'kb-btn', onClick: refresh }, tt('refresh')), h('button', { className: 'kb-btn', disabled: !kbId || status && status.migrationRequired, onClick: async () => { try { const d = await readJson(await fetch(`${API}/initialize?kb=${encodeURIComponent(kbId)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })); showHint(d.taskId) } catch (e) { showHint(e.message) } } }, tt('initializeWiki')),
+         h('button', { className: 'kb-btn', onClick: () => setOpen(false) }, tt('close')),
+       ),
+       h('div', { className: 'kb-body' },
+@@ -2330,26 +2420,25 @@ function KbPage() {
+           h('div', { className: 'kb-kbrow' },
+             h('select', {
+               className: 'kb-kbsel', value: kbs ? kbId : '', title: tt('switchKb'), 'aria-label': tt('switchKbAria'),
+-              onChange: (e) => { setKbId(e.target.value); setNav({ kind: 'doc', rel: 'index.md' }) },
++              onChange: (e) => { setKbId(e.target.value); setQueueData(null); setStatus(null); setNav({ kind: 'doc', rel: 'index.md' }) },
+             },
+               !kbs ? [h('option', { key: 'loading', value: '', disabled: true }, tt('kbLoading'))]
+                 : (kbs || []).map((k) => h('option', { key: k.id, value: k.id },
+                   (k.kind === 'produced' ? '📁 ' : '📚 ') + k.name)),
+             ),
+-            h('button', { className: 'kb-kbbtn', title: tt('newKbTitle'), onClick: () => setAdding({ name: '', root: '', kind: 'material', distillEnabled: true }) }, '＋'),
+-            curKb && curKb.id !== 'main' ? h('button', { className: 'kb-kbbtn danger', title: tt('delKbTitle', { name: curKb.name }), onClick: () => delKb(curKb) }, '✕') : null,
+           ),
+           quick('index.md', tt('quickIndex'), '📖'),
+           quick('log.md', tt('quickLog'), '🧾'),
+           quick('schema.md', tt('quickSchema'), '📐'),
+           h('button', { className: 'kb-item', 'data-cur': nav.kind === 'trash', onClick: () => onNav({ kind: 'trash' }) },
+             h('span', null, '🗑'), h('span', { className: 'nm' }, tt('trashBtn'))),
+-          h(TreeSection, { rootRel: 'wiki', label: tt('treeWiki'), kb: kbId, cur: nav.kind === 'doc' ? nav.rel : '', onOpen: (rel) => onNav({ kind: 'doc', rel }), onAt: atRel, reloadTick }),
+-          h(TreeSection, { rootRel: 'raw', label: tt('treeRaw'), kb: kbId, cur: nav.kind === 'doc' ? nav.rel : '', onOpen: (rel) => onNav({ kind: 'doc', rel }), onAt: atRel, onUpload: upload, reloadTick }),
++          h(TreeSection, { key: kbId + ':wiki', rootRel: 'wiki', label: tt('treeWiki'), kb: kbId, cur: nav.kind === 'doc' ? nav.rel : '', onOpen: (rel) => onNav({ kind: 'doc', rel }), onAt: atRel, reloadTick }),
++          h(TreeSection, { key: kbId + ':raw', rootRel: 'raw', label: tt('treeRaw'), kb: kbId, cur: nav.kind === 'doc' ? nav.rel : '', onOpen: (rel) => onNav({ kind: 'doc', rel }), onAt: atRel, onUpload: upload, reloadTick }),
+         ),
+         h('div', { className: 'kb-main' },
+           error && h('div', { className: 'kb-err' }, error),
+-          !error && nav.kind === 'doc' && h(DocView, { rel: nav.rel, root: status && status.root, kb: kbId, onNav, onAt: atRel, onUpload: upload, reloadTick, uploadTick, onFeedback: submitFeedback, onEditSchema: nav.rel === 'schema.md' ? () => onNav({ kind: 'schema-edit' }) : null, onEdit: (rel) => onNav({ kind: 'doc-edit', rel }), onDelete: delDoc }),
++          !error && nav.kind === 'conflicts' && h(ProjectConflicts, { key: kbId, kb: kbId, exclusive: status && status.exclusiveWiki, onHint: showHint, onChanged: refresh }),
++          !error && nav.kind === 'doc' && h(DocView, { key: kbId, rel: nav.rel, root: status && status.root, kb: kbId, onNav, onAt: atRel, onUpload: upload, reloadTick, uploadTick, onFeedback: submitFeedback, onEditSchema: nav.rel === 'schema.md' ? () => onNav({ kind: 'schema-edit' }) : null, onEdit: (rel) => onNav({ kind: 'doc-edit', rel }), onDelete: delDoc }),
+           !error && nav.kind === 'history' && h(HistoryView, { rel: nav.rel, kb: kbId, onNav, onHint: showHint, onRestored: () => setReloadTick((tk) => tk + 1) }),
+           !error && nav.kind === 'schema-edit' && h(SchemaEditor, {
+             kb: kbId, kbName: curKb && curKb.name, onHint: showHint,
+@@ -2364,8 +2453,8 @@ function KbPage() {
+ 
+           !error && nav.kind === 'trash' && h(TrashView, {
+             kb: kbId, onNav, onHint: showHint, onChanged: () => setReloadTick((tk) => tk + 1),
+-          }),          !error && nav.kind === 'search' && h(SearchView, { q: nav.q, kb: kbId, onNav, onAt: atRel }),
+-          !error && nav.kind === 'queue' && h(QueueView, { data: queueData, kbs, onToggleDistill: toggleDistill, onAction: queueAction, onNav, onHint: showHint }),
++          }),          !error && nav.kind === 'search' && h(SearchView, { key: kbId, q: nav.q, kb: kbId, onNav, onAt: atRel }),
++          !error && nav.kind === 'queue' && h(React.Fragment, null, h(PageMore, { url: `${API}/queue?kb=${encodeURIComponent(kbId)}`, cursor: queueData && queueData.nextCursor, onPage: (page) => setQueueData((old) => ({ ...page, items: old.items.concat(page.items) })) }), h(QueueView, { data: queueData, kbs, onToggleDistill: toggleDistill, onAction: queueAction, onNav, onHint: showHint })),
+         ),
+       ),
+     ),
+@@ -2419,7 +2508,7 @@ module.exports = {
+           // 语言切换由 locale 服务回调 notifyLocale：自增 localeVersion（驱动 useT/useSyncExternalStore 重渲染）
+           // + 通知 localeListeners（DOM 入口 applyLabel 等）。必须以方法调用 ctx.locale.subscribe(fn) 触发，
+           // 裸赋值 localeSubscribe = ctx.locale.subscribe 会丢 this、回调时 this.listeners 抛 TypeError（0.7.7 回归）。
+-          try { ctx.locale.subscribe(notifyLocale) } catch (e) { console.error('[dsh-kb] locale subscribe:', e) }
++          try { const release = ctx.locale.subscribe(notifyLocale); if (typeof release === 'function') ctx.effect(() => release, 'Wiki locale subscription') } catch (e) { console.error('[dsh-kb] locale subscribe:', e) }
+           // 立即通知一次：让已挂载的 DOM 入口和 CSS 变量用 bound（而非兜底词典）刷新
+           notifyLocale()
+         }
+@@ -2446,20 +2535,6 @@ module.exports = {
+       }
+     } catch (e) { console.error('[dsh-kb] sidebar entry:', e) }
+ 
+-    // 设置页「知识库」区块（自动蒸馏配置）
+-    try {
+-      ctx.slots.inject('settings.section', () => ctx.slots.register({
+-        name: 'settings.section',
+-        id: '@weibaohui/dsh-kb',
+-        order: 65,
+-        locale: NS,
+-        label: () => t('settingsLabel'),
+-        inject: () => ({}),
+-      }, function KbSettingsSlot() {
+-        return React.createElement(KbSettingsSection)
+-      }))
+-    } catch (e) { console.error('[dsh-kb] settings section inject:', e) }
+-
+     // 对话框「+ 知识库」按钮（composer 工具行）：动态 inject（静态列服务会拖住插件激活）
+     try {
+       composerScope = null
+diff --git a/scripts/build-client.mjs b/scripts/build-client.mjs
+index 7020e110859f3c97458af3de6fb2119c15efbabe..af066b39ab327e31693005955cf5f60377864622 100644
+--- a/scripts/build-client.mjs
++++ b/scripts/build-client.mjs
+@@ -14,7 +14,7 @@ const here = dirname(fileURLToPath(import.meta.url))
+ const sourcePath = join(here, '..', 'client', 'index.js')
+ const bundlePath = join(here, '..', 'client', 'bundle.js')
+ const pkg = JSON.parse(readFileSync(join(here, '..', 'package.json'), 'utf8'))
+-const source = readFileSync(sourcePath, 'utf8')
++const source = readFileSync(sourcePath, 'utf8').replace(/\r\n/g, '\n')
+ 
+ const banner = `/* Generated from client/index.js by scripts/build-client.mjs — do not edit by hand.
+  * Regenerate with: npm run build:client
