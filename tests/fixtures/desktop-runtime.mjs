@@ -32,6 +32,10 @@ registerHooks({
 })
 const { Context } = await import('@deepseek-ai/cordis')
 const { default: Storage } = await import('@deepseek-ai/dsh-storage')
+const { default: DefaultModel } = await import(
+  '@deepseek-ai/dsh-agent-default-model'
+)
+assert.equal(typeof DefaultModel.prototype.currentSelection, 'function')
 const { apply } = await import('../../lib/index.js')
 const { default: Worktree } = await import('../../lib/worktree-provider.js')
 assert.equal(typeof Worktree.prototype.create, 'function')
@@ -61,6 +65,11 @@ ctx.provide('commands', {})
 ctx.provide('agentPresets', {
   async resolve() {
     return { id: 'standard' }
+  },
+})
+ctx.provide('agentDefaultModel', {
+  currentSelection() {
+    return { provider: 'fixture', model: 'fixture' }
   },
 })
 ctx.provide('subagents', {})

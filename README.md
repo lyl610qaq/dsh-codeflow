@@ -1,6 +1,6 @@
 # Lylflow
 
-Lylflow 0.2.0 接收签名需求事件，按仓库检索知识，由子 agent 拆分和实现，在候选 SHA 的独立检出中编译和运行单测，通过后创建草稿 PR；确认人工合并后归档证据、更新项目 Wiki 和 SQLite 向量索引。下一条需求使用远端最新代码和已合入知识。
+Lylflow 0.2.1 接收签名需求事件，按仓库检索知识，由子 agent 拆分和实现，在候选 SHA 的独立检出中编译和运行单测，通过后创建草稿 PR；确认人工合并后归档证据、更新项目 Wiki 和 SQLite 向量索引。下一条需求使用远端最新代码和已合入知识。
 
 知识界面来自固定的 `@weibaohui/dsh-kb@0.7.19`，项目 API 和持久化由 Lylflow 提供。勿同时启用独立 dsh-kb Host 或旧 Eli 服务。支持 DSH `0.2.2-rc.5` / `0.2.3-alpha.2`、Cordis `4.1.0` / `4.2.0-alpha.1`，Node 最低 `24.21.0`。
 
@@ -36,7 +36,7 @@ pnpm dsh plugin --profile web add C:/Users/13211/Desktop/myproject/dsh-plugin/ly
 
 - `repositories` 将来源实例和项目映射到数字 `repoId`、GitHub 仓库、本地 checkout 和目标分支。同仓库多个来源必须使用相同 checkout、分支和仓库名。默认从 GitHub 获取基线，`gitRemote` 可显式指定其他 Git 传输地址。
 - `checks.compile` 与 `checks.unit` 为必填 argv，单测命令须在零测试时失败。`checks.prepare` 可配置依赖准备，如 `['pnpm','install','--frozen-lockfile']`。独立验收检出不继承开发目录的未跟踪源码和 node_modules；准备、编译、单测均经 DSH sandbox/subprocess 执行并限制超时与输出。
-- `agentPreset` 必须是已安装且可用的 preset，具备真实模型路由和结构化输出；`implementationTools` 必须匹配其工具名。父 Session 挂载 preset，拆分和知识编译子 agent 只读，实现子 agent 写入任务 worktree。
+- `agentPreset` 必须是已安装且可用的工具和提示组合，支持结构化输出；`implementationTools` 必须匹配其工具名。后台任务使用 DSH 默认模型设置，请选择可用的 provider/model。父 Session 挂载 preset 并传入默认模型，拆分和知识编译子 agent 只读，实现子 agent 写入任务 worktree。
 - `operatorSessionIds` 限定管理命令所在 Session，部署方负责 Session 的访问权限；该字段不是 HTTP 身份凭据。
 - `webhook.secretRef`、`github.credentialRef`、`embedding.credentialRef` 引用 DSH credentials，启动时验证存在。示例只含引用名，不要写入令牌。嵌入 URL、model、dimensions 须匹配真实提供方。
 - `github.sourceIds` 声明 GitHub Issue 适配器实例。默认给 Issue 加 `dsh:implement` 标签登记需求。合并事件仅唤醒查询，最终核对权威 PR 状态和已验证 head SHA。
@@ -95,6 +95,8 @@ pnpm dsh plugin --profile web add C:/Users/13211/Desktop/myproject/dsh-plugin/ly
 raw 独占创建且不可修改。schema 定义编译规则，purpose 定义范围。页面 ID 为 `projects/repo-<id>/<类型>/<稳定ID>`，链接与检索限制在所属仓库。正文在文件系统，目录、操作日志、历史、回收站、任务、世代及向量存 SQLite。迟到嵌入须同时匹配摘要、模型和世代。持久提交意图支持重启恢复，外部改动保留为冲突。
 
 0.1.1 旧分离布局保持可读、暂停写入；升级前阅读 [迁移和回退指南](docs/upgrade-guide/v0.2.0/dsh-kb/guide.md)，勿手动移动旧目录或让旧包打开 v2 数据库。
+
+0.2.0 升至 0.2.1 见 [默认模型修复指南](docs/upgrade-guide/v0.2.1/default-model/guide.md)，安装后重启 Host，再重试模型缺失导致的阻塞任务。
 
 ## 扩展需求平台
 

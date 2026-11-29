@@ -105,7 +105,13 @@ export async function runChild(
       if (result.stopReason !== 'completed' || result.structured === undefined)
         throw new LylflowError(
           'AGENT',
-          'Child did not produce a validated result',
+          'Child ' +
+            childId +
+            ' stopped (' +
+            result.stopReason +
+            '). ' +
+            (result.diagnostic ??
+              'No validated structured result was produced. Inspect the child Session before retrying.'),
         )
       return result.structured
     } finally {

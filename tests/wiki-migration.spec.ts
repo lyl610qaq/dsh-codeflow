@@ -6,6 +6,45 @@ import { SqliteStore } from '../src/sqlite-store.ts'
 import { ProjectCatalog } from '../src/wiki/layout.ts'
 import { Migration } from '../src/wiki/migration.ts'
 
+test('interrupted planning retains an owning run and accurate manifest checkpoint', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'lylflow-migration-plan-owner-'))
+  const data = join(root, 'data'),
+    wiki = join(root, 'wiki')
+  const sources = join(wiki, 'wiki/projects/repo-44/sources')
+  await mkdir(sources, { recursive: true })
+  await writeFile(join(sources, 'a.md'), '# A\n')
+  await writeFile(join(sources, 'b.md'), '# B\n')
+  const store = new SqliteStore(join(data, 'state.sqlite'))
+  const controller = new AbortController()
+  const put = store.put.bind(store)
+  store.put = (collection, id, value) => {
+    put(collection, id, value)
+    if (collection.startsWith('migration-files:')) controller.abort()
+  }
+  try {
+    const migration = new Migration(
+      new ProjectCatalog(data, wiki, store),
+      store,
+      1,
+      16,
+    )
+    await expect(migration.plan('44', controller.signal)).rejects.toMatchObject(
+      { name: 'AbortError' },
+    )
+    const runs = store.page('wiki-migrations', '', 2, store.maxRecordBytes)
+    expect(runs).toHaveLength(1)
+    const run = migration.status(runs[0]!.id)
+    expect(run.state).toBe('blocked')
+    expect(run.count).toBe(1)
+    expect(store.count('migration-files:' + run.id)).toBe(1)
+    expect(store.count('migration-latest')).toBe(0)
+  } finally {
+    store.put = put
+    store.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 async function complete(migration: Migration, id: string) {
   for (let n = 0; n < 100; n++) {
     const run = await migration.apply(id, new AbortController().signal)

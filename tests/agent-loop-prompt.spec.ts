@@ -17,6 +17,7 @@ test('real child activation records the supplied Wiki excerpt in model input and
   try {
     const handle = await ctx.agents.create({
       sessionId: SessionId('parent'),
+      agentOptions: { provider: 'fixture', model: 'fixture' },
       meta: { cwd: root, agentPreset: 'fixture' },
     })
     const config = ConfigSchema.parse({ ...example, agentPreset: 'fixture' })

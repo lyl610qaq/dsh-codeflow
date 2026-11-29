@@ -207,6 +207,9 @@ importers:
       '@deepseek-ai/dsh-agent':
         specifier: link:../../dsh-multiagent/deepseek-harness/packages/core/agent
         version: link:../../dsh-multiagent/deepseek-harness/packages/core/agent
+      '@deepseek-ai/dsh-agent-default-model':
+        specifier: link:../../dsh-multiagent/deepseek-harness/packages/core/agent-default-model
+        version: link:../../dsh-multiagent/deepseek-harness/packages/core/agent-default-model
       '@deepseek-ai/dsh-agent-loop':
         specifier: link:../../dsh-multiagent/deepseek-harness/packages/core/agent-loop
         version: link:../../dsh-multiagent/deepseek-harness/packages/core/agent-loop

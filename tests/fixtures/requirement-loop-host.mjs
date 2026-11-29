@@ -59,6 +59,11 @@ export async function createLoopHost(root, respond, onCreated) {
     await ctx.plugin(Persistence, { root: join(root, 'sessions') })
     await ctx.plugin(AgentLoop, { agents: [] })
     await ctx.plugin(Presets, { default: 'fixture' })
+    ctx.provide('agentDefaultModel', {
+      currentSelection() {
+        return { provider: 'fixture', model: 'fixture' }
+      },
+    })
     await ctx.agentPresets.register({ id: 'fixture', plugins: [] })
     await ctx.plugin(SandboxPolicy)
     await ctx.plugin(Sandbox)
@@ -70,7 +75,6 @@ export async function createLoopHost(root, respond, onCreated) {
     await ctx.plugin(Storage)
     ctx.effect(() => ctx.llm.registerAdapter(['fixture'], new Model()))
     ctx.on('agent/created', ({ agent }) => {
-      agent.model.select({ provider: 'fixture', model: 'fixture' })
       onCreated?.(agent)
     })
     return { ctx, requests }

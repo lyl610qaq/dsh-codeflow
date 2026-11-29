@@ -51,6 +51,7 @@ export const inject = [
   'sandboxPolicy',
   'tools',
   'agentPresets',
+  'agentDefaultModel',
   'connection',
 ]
 declare module '@deepseek-ai/dsh-storage' {

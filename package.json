@@ -1,6 +1,6 @@
 {
   "name": "dsh-lylflow",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "exports": {
@@ -45,7 +45,8 @@
     "@deepseek-ai/dsh-subprocess": "0.2.2-rc.5 || 0.2.3-alpha.2",
     "@deepseek-ai/dsh-tools": "0.2.2-rc.5 || 0.2.3-alpha.2",
     "@deepseek-ai/dsh-agent-preset-registry": "0.2.2-rc.5 || 0.2.3-alpha.2",
-    "@deepseek-ai/dsh-client-connection": "0.2.2-rc.5 || 0.2.3-alpha.2"
+    "@deepseek-ai/dsh-client-connection": "0.2.2-rc.5 || 0.2.3-alpha.2",
+    "@deepseek-ai/dsh-agent-default-model": "0.2.2-rc.5 || 0.2.3-alpha.2"
   },
   "dependencies": {
     "@weibaohui/dsh-kb": "0.7.19",
@@ -83,7 +84,8 @@
     "@deepseek-ai/dsh-sandbox-local": "link:../../dsh-multiagent/deepseek-harness/packages/sandbox/sandbox-local",
     "@deepseek-ai/cordis-plugin-loader": "link:../../dsh-multiagent/deepseek-harness/vendor/loader",
     "@deepseek-ai/dsh-agent-preset-registry": "link:../../dsh-multiagent/deepseek-harness/packages/preset/agent-preset-registry",
-    "@deepseek-ai/dsh-client-connection": "link:../../dsh-multiagent/deepseek-harness/packages/client/connection"
+    "@deepseek-ai/dsh-client-connection": "link:../../dsh-multiagent/deepseek-harness/packages/client/connection",
+    "@deepseek-ai/dsh-agent-default-model": "link:../../dsh-multiagent/deepseek-harness/packages/core/agent-default-model"
   },
   "packageManager": "pnpm@12.23.0",
   "files": [
@@ -142,6 +144,9 @@
       "optional": true
     },
     "@deepseek-ai/dsh-client-connection": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-agent-default-model": {
       "optional": true
     }
   }

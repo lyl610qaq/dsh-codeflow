@@ -1,5 +1,6 @@
 /** Host stages pin commits, verify independently, and checkpoint external effects. */
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-agent-default-model'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
 import '@deepseek-ai/dsh-experimental-worktree'
@@ -90,7 +91,14 @@ export function createStages(
     task.evidence = updated
   }
   async function parent(task: Task, signal: AbortSignal) {
+    const defaults = ctx.get('agentDefaultModel')
+    if (!defaults)
+      throw new LylflowError(
+        'AGENT_MODEL',
+        'Configure the DSH default model before starting Lylflow tasks',
+      )
     const handle = await ctx.agents.create({
+      agentOptions: defaults.currentSelection(),
       sessionId: SessionId(randomUUID()),
       meta: { cwd: repo(task).localPath, agentPreset: config.agentPreset },
       setup: async (agentCtx) => {

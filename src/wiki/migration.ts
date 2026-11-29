@@ -22,7 +22,7 @@ import { LylflowError } from '../error.ts'
 const Run = z.object({
   id: z.string(),
   repo: z.string(),
-  state: z.enum(['planned', 'copying', 'completed', 'blocked']),
+  state: z.enum(['planning', 'planned', 'copying', 'completed', 'blocked']),
   cursor: z.string(),
   count: z.number(),
   backup: z.string().optional(),
@@ -149,6 +149,7 @@ export class Migration {
     return result
   }
   async plan(repo: string, signal: AbortSignal) {
+    signal.throwIfAborted()
     const layout = await this.catalog.resolve(repo)
     if (layout.version !== 1)
       throw new LylflowError(
@@ -156,50 +157,80 @@ export class Migration {
         'Project already uses the current layout',
       )
     const id = randomUUID()
-    let count = 0
-    for (const [area, prefix] of [
-      ['wiki', 'wiki/'],
-      ['raw', 'raw/'],
-    ] as const) {
-      const base = await resolveProjectPath(layout, area, '')
-      for await (const path of files(base)) {
-        signal.throwIfAborted()
-        const source = await resolveProjectPath(layout, area, path)
-        const hash = await this.hash(source, signal)
-        signal.throwIfAborted()
-        this.store.put('migration-files:' + id, prefix + path, {
-          source,
-          target: prefix + path,
-          digest: hash,
-          bytes: (await stat(source)).size,
-        })
-        count++
-      }
-    }
-    for (const path of ['schema.md', 'purpose.md', 'index.md', 'log.md']) {
-      const source = await resolveProjectPath(layout, 'root', path)
-      try {
-        const info = await lstat(source)
-        if (!info.isFile())
-          throw new LylflowError('PATH', 'Invalid migration source')
-        const hash = await this.hash(source, signal)
-        signal.throwIfAborted()
-        this.store.put('migration-files:' + id, path, {
-          source,
-          target: path,
-          digest: hash,
-          bytes: info.size,
-        })
-        count++
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-      }
-    }
-    const run = Run.parse({ id, repo, state: 'planned', cursor: '', count })
     signal.throwIfAborted()
+    let run = Run.parse({ id, repo, state: 'planning', cursor: '', count: 0 })
     this.store.put('wiki-migrations', id, run)
-    this.store.put('migration-latest', repo, id)
-    return run
+    const record = (key: string, entry: z.infer<typeof Entry>) => {
+      const checkpoint = { ...run, count: run.count + 1 }
+      this.store.transaction(() => {
+        this.store.put('migration-files:' + id, key, entry)
+        this.store.put('wiki-migrations', id, checkpoint)
+      })
+      run = checkpoint
+    }
+    try {
+      for (const [area, prefix] of [
+        ['wiki', 'wiki/'],
+        ['raw', 'raw/'],
+      ] as const) {
+        const base = await resolveProjectPath(layout, area, '')
+        for await (const path of files(base)) {
+          signal.throwIfAborted()
+          const source = await resolveProjectPath(layout, area, path)
+          const hash = await this.hash(source, signal)
+          signal.throwIfAborted()
+          record(prefix + path, {
+            source,
+            target: prefix + path,
+            digest: hash,
+            bytes: (await stat(source)).size,
+          })
+        }
+      }
+      for (const path of ['schema.md', 'purpose.md', 'index.md', 'log.md']) {
+        const source = await resolveProjectPath(layout, 'root', path)
+        try {
+          const info = await lstat(source)
+          if (!info.isFile())
+            throw new LylflowError('PATH', 'Invalid migration source')
+          const hash = await this.hash(source, signal)
+          signal.throwIfAborted()
+          record(path, {
+            source,
+            target: path,
+            digest: hash,
+            bytes: info.size,
+          })
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        }
+      }
+      signal.throwIfAborted()
+      run = { ...run, state: 'planned' }
+      this.store.transaction(() => {
+        this.store.put('wiki-migrations', id, run)
+        this.store.put('migration-latest', repo, id)
+      })
+      return run
+    } catch (error) {
+      this.store.put('wiki-migrations', id, {
+        ...run,
+        state: 'blocked',
+        error: signal.aborted
+          ? 'Migration planning was cancelled. Create a new plan before applying.'
+          : error instanceof Error
+            ? error.message
+            : String(error),
+      })
+      if (signal.aborted) throw error
+      throw new LylflowError(
+        'MIGRATION_PLAN',
+        'Migration planning stopped. Inspect /wiki-migrate-status ' +
+          id +
+          ' before creating a new plan.',
+        { cause: error },
+      )
+    }
   }
   async apply(id: string, signal: AbortSignal) {
     return this.catalog.runMigration(this.status(id).repo, () =>
