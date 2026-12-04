@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for 2026-11-26-lylflow-design.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/superpowers/specs/2026-11-26-lylflow-design.md
+/:
+  en: 425c7c2634e73704
+  zh: 1525a627705ef681
+/requirement-automation-with-lylflow:
+  en: ac19f5388656001f
+  zh: a1453ca8bf9b5e49
+/requirement-automation-with-lylflow/summary:
+  en: cf50adccfd306d19
+  zh: 01cb28985d2ac7f9
+/requirement-automation-with-lylflow/contents:
+  en: 1c67e39e3e9129f4
+  zh: 94fe8b037a171cc6
+/requirement-automation-with-lylflow/host-client-and-access:
+  en: 7fbb4333a4883139
+  zh: 855606b547b90a87
+/requirement-automation-with-lylflow/requirement-sources-and-routing:
+  en: dcf2d3420a7fac64
+  zh: 7a946ecd21a38727
+/requirement-automation-with-lylflow/github-delivery-and-redelivery:
+  en: 919a26271dc7f1b6
+  zh: 149e3028a30a010b
+/requirement-automation-with-lylflow/agents-and-independent-checks:
+  en: b8d93f757e02bc68
+  zh: 7f3ba3a095110bbc
+/requirement-automation-with-lylflow/task-state-and-recovery:
+  en: 864b717edae682e7
+  zh: d18d6932416b6704
+/requirement-automation-with-lylflow/project-wiki-and-migration:
+  en: d8e631dccb031370
+  zh: 33f167004ea8f692
+/requirement-automation-with-lylflow/initialization-and-page-updates:
+  en: 93c0f0b994d8ebbe
+  zh: 52b1544293a42594
+/requirement-automation-with-lylflow/repository-scoped-retrieval:
+  en: 36466d58dfeb1e0a
+  zh: af321d666121fd1e
+/requirement-automation-with-lylflow/verification-evidence:
+  en: a12e329a7af6471e
+  zh: 1c8aad920df666b9
+/requirement-automation-with-lylflow/proposed-knowledge-quality-evaluation:
+  en: f0e4b292407917a3
+  zh: 374671764ff96009

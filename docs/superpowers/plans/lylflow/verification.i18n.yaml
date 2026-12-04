@@ -1,0 +1,31 @@
+# Bilingual-pair consistency record for verification.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/superpowers/plans/lylflow/verification.md
+/:
+  en: 78f78e8ba326a733
+  zh: d86713e90f7f4e02
+/lylflow-verification-and-acceptance:
+  en: 42ade3339e2fbbe5
+  zh: f62c76a9d7fa628e
+/lylflow-verification-and-acceptance/summary:
+  en: a393f75bbb2643e5
+  zh: a6b166fd577ac962
+/lylflow-verification-and-acceptance/contents:
+  en: af7411785e313225
+  zh: 7afbdf8a10075f86
+/lylflow-verification-and-acceptance/requirement-delivery:
+  en: df9bdd13e83c072c
+  zh: cdf2183ec2618dfc
+/lylflow-verification-and-acceptance/wiki-persistence:
+  en: 49083b6c110e9aa0
+  zh: a08e7cc19c1b3c70
+/lylflow-verification-and-acceptance/integration-and-live-acceptance:
+  en: a2078b38d3cf75d5
+  zh: 8a390356316fe4b4
+/lylflow-verification-and-acceptance/evaluation-completion:
+  en: cfd299dc72469e6a
+  zh: 728b76ee266477e5
+/lylflow-verification-and-acceptance/handoff-evidence:
+  en: e294d5807b0bc4a5
+  zh: 500ad2cb549023c6

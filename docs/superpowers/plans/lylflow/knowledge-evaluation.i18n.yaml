@@ -1,0 +1,31 @@
+# Bilingual-pair consistency record for knowledge-evaluation.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/superpowers/plans/lylflow/knowledge-evaluation.md
+/:
+  en: 9a51161939b37842
+  zh: f314b5e6bfc291fe
+/knowledge-evaluation-implementation-proposal:
+  en: 0d9f8d3497dbb002
+  zh: e7d671302c88fb3f
+/knowledge-evaluation-implementation-proposal/summary:
+  en: 2e42da7ea2b89dcf
+  zh: 92cf5c8dc7e3b83a
+/knowledge-evaluation-implementation-proposal/contents:
+  en: 1a47aa227b9ae9e0
+  zh: 3150abfd7fcf0d49
+/knowledge-evaluation-implementation-proposal/planned-files-and-data-flow:
+  en: 8da277f60ffd7724
+  zh: be5981e985cde446
+/knowledge-evaluation-implementation-proposal/evaluation-records:
+  en: cb1ea9a81798ca0a
+  zh: 180b873aa598e706
+/knowledge-evaluation-implementation-proposal/scoring-algorithms:
+  en: e5bfff32d2407259
+  zh: 30ce90afbc51a203
+/knowledge-evaluation-implementation-proposal/paired-execution:
+  en: 50e169a250c3da90
+  zh: 2af63a66ba255b27
+/knowledge-evaluation-implementation-proposal/implementation-and-acceptance:
+  en: 3a57d170bd3d0d17
+  zh: ab1c94f7530fe596
