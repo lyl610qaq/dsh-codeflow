@@ -38,6 +38,8 @@
 
 **Interfaces:** `TraceScope {repoId,taskId,attemptId,sessionId: string; phase: 'planning'|'implementing'|'wiki'|'judge'}`；`ToolTraceEvent {callId: string; sequence: number; kind: 'started'|'finished'; tool: string; arguments?: unknown; status?: 'success'|'error'|'unknown'; output?: unknown}`。`recordTrace(store: EvaluationStore, scope: TraceScope, event: ToolTraceEvent): void`；`attachDshTrace(ctx: Context, scope: TraceScope, store: EvaluationStore): () => void`。对 runChild 增加末尾可选 `trace?: {repoId: string; taskId: string; attemptId: string; phase: 'planning'|'implementing'|'wiki'; store: EvaluationStore}`，保留现有调用兼容。
 
+参照源码 `deepseek-harness@841f76d3c5` 的 `packages/core/session/src/index.ts` / `types.ts`：session/event 中 tool/call 保存 callId/name/原始 arguments，tool/result 保存对应结果；`packages/core/tools/src/events.ts` 的 tools/result 是结果观察点。实施须在目标版本复验，不能只监听成功进入 tools/execute 的调用而漏掉 denied/unknown tool。read_trace 主动读取这些已落盘记录，Judge 自身核验调用仅进入分计划 02 的 investigation/observations，不进入业务准确率的分母。
+
 - [ ] **1. 核对并建立运行时测试。** 阅读实际安装 DSH tools/agent-loop/session 的类型和事件实现，记录版本、事件名、调用 ID/返回结构与文件位置。以现有 `createLoopHost` 注册一个 implementationTools 工具及既有只读工具，驱动实际模型桩发起成功、失败、重复事件和取消；对缺少钩子的工具能力明确 coverage unavailable，不能捏造接口。持久 Session 读取只作补录事实，不能用重新执行工具恢复轨迹。
 - [ ] **2. 验证 RED。** `pnpm run build` 后执行 `pnpm exec vitest run tests/evaluation-trace.spec.ts tests/agent-loop-prompt.spec.ts tests/repository-tools.spec.ts`；新测试断言 captured tool names 同时包含预置工具与自定义 implementationTools，且无记录时失败，不以 mock recordTrace 通过契约测试。
 - [ ] **3. 实现采集。** 按已核对 API 挂载与解除监听，phase=judge 与结构化交付工具不计业务调用；同 scope/callId 幂等合并开始/结束，取消时未完成记 unknown。在落盘前脱敏 token/password/authorization/cookie 等结构键及命令中可识别凭据，输出只存摘要与受限片段；无法安全脱敏的自由文本只存摘要。1000 条/4 MiB 跨同任务所有修复尝试累计，超限记录 dropped/truncated；不能无界读整段历史。

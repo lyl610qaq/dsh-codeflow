@@ -40,11 +40,13 @@
 
 现有 `/doc` 的 doc 增加 `evaluation: {status:'unassessed'|'assessed'|'pending'|'rejected'; summary?:EvaluationSummary}`，只匹配当前文件 digest+generation；`/queue` items 增加 knowledgeSummary 与评测阶段诊断，保留既有字段兼容。两个 status 命令返回同一 task 汇总，详情走分页接口。KB 客户端补丁定义 `EvaluationSummaryView({kb, evaluation})` 与 `EvaluationReportView({kb, reportId})` 两个组件，现有 DocView/任务列表调用，ProjectConflicts 处理 202 决议进度。
 
+主动调查展示与质量结论分开：`GET /dsh-kb/api/evaluations/investigation?kb=repo-N&runId=...&cursor=...` 返回 `{ok:true,state:InvestigationState,items:EvidenceObservation[],nextCursor?:string}`，观察只返回脱敏的有界摘录，不泄露候选全文/凭据。`/queue` 增加 evaluationInvestigation 摘要；inconclusive 显示“证据不足，待补充”，failed 显示“评测服务失败”，不显示“低质量淘汰”。报告展示主张→检查→证据→七维结论，以及调用/轮次/时长和停止原因；token 未知显示未知。旧页仍按旧版报告展示，候选的缺证状态仅挂在对应任务/冲突，不覆盖旧页评分。
+
 - [ ] **1. 写失败测试。** API 测试创建 A/B 项目，B 的 reportId 在 A 查询返回 404，不泄露分数；缺 kb 拒绝；任务筛选前后游标按实际扫描记录推进。当前页改为新摘要后返回 unassessed。UI 测试断言低工具分显示“已收录，过程有低分项”，rejected 显示“知识未收录”，unavailable/not_applicable 分别显示“数据不足”/“不适用”，无报告显示“未评测”，Recall=null 不显示 0% 或 100%。
 - [ ] **2. 验证 RED。** `pnpm exec vitest run tests/evaluation-api.spec.ts tests/evaluation-client.spec.ts tests/kb-api.spec.ts tests/kb-client.spec.ts`。
 - [ ] **3. 实现 API。** 复用现有 Wiki access、配置项目映射、请求体/响应预算，不能以任意 reportId 绕过 repo 校验。完整报告最大 reportBytes，列表按 pageRows/pageBytes，cursor 绑定当前 query 的项目/任务。标签及原因来自持久摘要，错误服务状态与质量拒绝分开。
 - [ ] **4. 实现补丁展示。** 通过 pnpm 的临时 patch 工作目录修改固定依赖的 `client/index.js` 并运行该包 build-client.mjs，同步更新 bundle patch，不手改安装后的 node_modules。在 DocView 和现有任务入口展示七维与原因、报告展开；不新增仪表盘。报告文本按普通文本渲染，证据 URL 只使用应用允许的同项目链接；切换 kb/reportId 取消旧请求并核对响应身份。202 决议显示已排队，完成后刷新页和任务。
-- [ ] **5. 验证 GREEN。** 重跑测试，模拟旧项目慢响应、报告含 `<script>`/Markdown 链接，确保无跨项目覆盖和执行。执行 `pnpm run build` 与 `pnpm run check:kb-client`，预期输出 `Patched source, upstream bundle and Lylflow bundle match`。
+- [ ] **5. 验证 GREEN。** 重跑测试；增加跨项目 runId、观察分页、主张/反证展开、预算耗尽与服务失败标签、unknown token 用量和旧页报告不被候选覆盖。模拟慢响应及注入文本，确保不串库、不执行。build 与 check:kb-client 预期输出 `Patched source, upstream bundle and Lylflow bundle match`。
 - [ ] **6. 提交。** `git commit -m "feat: expose evaluation reports and wiki quality annotations"`。
 
 ## 回填与后续
