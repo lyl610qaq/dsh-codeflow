@@ -1,0 +1,31 @@
+# Bilingual-pair consistency record for wiki-storage.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/superpowers/plans/lylflow/wiki-storage.md
+/:
+  en: 26f4d2bb66a9596b
+  zh: e41bef29e34d19ec
+/wiki-persistence-implementation:
+  en: d4ea77c4f7d58b57
+  zh: 6173995699c421e4
+/wiki-persistence-implementation/summary:
+  en: 5a6d6ec8e842bf57
+  zh: a2ce8bab56979907
+/wiki-persistence-implementation/contents:
+  en: 8b141e7a00842bf8
+  zh: 6863f6bf3d829778
+/wiki-persistence-implementation/module-ownership:
+  en: 5c997282cfc032fc
+  zh: c9433a0035b24b59
+/wiki-persistence-implementation/layout-and-source-records:
+  en: 83ae601c2bb9ac89
+  zh: 481b43fd29f6fccd
+/wiki-persistence-implementation/compilation-and-revision-writes:
+  en: d62b740b748b9d03
+  zh: 4554b886e6bd88c6
+/wiki-persistence-implementation/indexing-and-retrieval:
+  en: 8fcb41d25af39106
+  zh: 08351dfa4f8e83fc
+/wiki-persistence-implementation/migration-and-access:
+  en: 53373710a7aa8146
+  zh: f3013c4856441cea

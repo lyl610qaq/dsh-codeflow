@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for requirement-delivery.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/superpowers/plans/lylflow/requirement-delivery.md
+/:
+  en: 5af77a6be967606f
+  zh: f74b4c44e5bb76ab
+/requirement-delivery-implementation:
+  en: 48fa14457cdef57d
+  zh: 78edf51be9c4fe47
+/requirement-delivery-implementation/summary:
+  en: 0de0fddd6e53aeb3
+  zh: 11822ac11b2c565a
+/requirement-delivery-implementation/contents:
+  en: fa47cb678c18182d
+  zh: 0cb465c2e94975e1
+/requirement-delivery-implementation/module-ownership:
+  en: 012a92e872c6141a
+  zh: 006dd842bec4c601
+/requirement-delivery-implementation/intake-and-identity:
+  en: b32b44f204ab0e50
+  zh: 3687542e28959b4c
+/requirement-delivery-implementation/execution-and-verification:
+  en: 475998bc8aacc64a
+  zh: 1ed341c6beca7d8b
+/requirement-delivery-implementation/publication-and-recovery:
+  en: 9f4fc1d52207be21
+  zh: 89f819b67c9c8249

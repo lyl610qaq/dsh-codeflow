@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-11-27-lylflow.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/superpowers/plans/2026-11-27-lylflow.md
+/:
+  en: 171ff6e2f7ba4e6b
+  zh: 893c38c168d7f438
+/lylflow-implementation-guide:
+  en: ca957c3a24bd4b88
+  zh: 8207b93673580a81
+/lylflow-implementation-guide/summary:
+  en: 61b227fd530c13fd
+  zh: 6122a0e0d0221972
+/lylflow-implementation-guide/contents:
+  en: 844ed4405fda0007
+  zh: 6cf3024860543782
+/lylflow-implementation-guide/document-map:
+  en: 9251ccc359ec87db
+  zh: 949f390b157b4497
+/lylflow-implementation-guide/composition-and-dependencies:
+  en: a68fe4501c57e417
+  zh: 948169c67275c0d1
+/lylflow-implementation-guide/implementation-order:
+  en: 36319c7ccf6b204f
+  zh: cc5e6eed2566e4bc
