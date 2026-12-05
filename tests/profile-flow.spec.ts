@@ -56,18 +56,32 @@ test('the mounted Host acknowledges signed HTTP intake after persistence and unm
     ],
   })
   const server = createServer((req, res) => {
-    if (route) void Promise.resolve(route.handler(req, res))
+    if (req.method === 'GET' && req.url?.endsWith('/issues/7')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(
+        JSON.stringify({
+          number: 7,
+          state: 'open',
+          title: 'Feature',
+          body: 'Build it',
+          updated_at: '2026-12-04T12:00:00Z',
+          html_url: 'https://github.com/o/r/issues/7',
+          labels: [{ name: 'dsh:implement' }],
+        }),
+      )
+    } else if (route) void Promise.resolve(route.handler(req, res))
     else {
       res.writeHead(404)
       res.end()
     }
   })
   try {
-    await apply(ctx, config)
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     const address = server.address()
     if (!address || typeof address === 'string')
       throw Error('Missing test port')
+    config.github.apiUrl = 'http://127.0.0.1:' + address.port
+    await apply(ctx, config)
     const payload = JSON.stringify({
       action: 'labeled',
       repository: { id: 44, full_name: 'o/r' },

@@ -119,6 +119,20 @@ async function runFixture(configPath) {
           await writeFile(configPath, JSON.stringify(settings))
           json({ error: 'temporary fixture outage' }, 503)
         } else json({ data: [{ embedding: [1, 0] }] })
+      } else if (url.pathname === '/repos/o/r') {
+        json({ id: 44, full_name: 'o/r' })
+      } else if (url.pathname === '/repos/o/r/labels/dsh%3Aimplement') {
+        json({ name: 'dsh:implement' })
+      } else if (url.pathname === '/repos/o/r/issues/1') {
+        json({
+          number: 1,
+          state: 'open',
+          title: 'Requirement A',
+          body: 'Implement the A feature',
+          updated_at: 'v1',
+          html_url: 'https://github.com/o/r/issues/1',
+          labels: [{ name: 'dsh:implement' }],
+        })
       } else if (url.pathname.endsWith('/pulls') && req.method === 'POST') {
         const sha = git(
           settings.repositories[0].localPath,

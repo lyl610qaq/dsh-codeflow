@@ -8,6 +8,7 @@ import {
   link,
   unlink,
   readFile,
+  rm,
 } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -63,6 +64,7 @@ function decode(text: string) {
 export class Wiki {
   private readonly queue: ProjectWriteQueue
   private readonly decisions: ProjectWriteQueue
+  private readonly generations: ProjectWriteQueue
   constructor(
     readonly root: string,
     readonly store: SqliteStore,
@@ -77,6 +79,9 @@ export class Wiki {
     readonly catalog?: ProjectCatalog,
   ) {
     this.queue = new ProjectWriteQueue(limits.queuedWrites ?? limits.pageSize)
+    this.generations = new ProjectWriteQueue(
+      limits.queuedWrites ?? limits.pageSize,
+    )
     this.decisions = new ProjectWriteQueue(
       limits.queuedWrites ?? limits.pageSize,
     )
@@ -104,7 +109,100 @@ export class Wiki {
     }
     return join(this.root, 'wiki', ...id.split('/')) + '.md'
   }
-  async read(id: string): Promise<WikiPage | null> {
+  /** Provider-owned immutable generation files never share the mutable page projection. */
+  async snapshotFile(
+    repo: string,
+    snapshot: string,
+    file: string,
+    content?: string,
+  ): Promise<string> {
+    if (
+      !/^\d+$/.test(repo) ||
+      !/^[a-f0-9]{64}$/.test(snapshot) ||
+      !/^[a-f0-9]{64}\.json$/.test(file)
+    )
+      throw new LylflowError('WIKI_ID', 'Invalid snapshot location')
+    const layout = this.catalog
+      ? await this.catalog.writable(repo)
+      : {
+          repoId: repo,
+          version: 2 as const,
+          migrating: false,
+          root: join(this.root, 'projects', 'repo-' + repo),
+          wiki: '',
+          raw: '',
+        }
+    const path = await resolveProjectPath(
+      layout,
+      'root',
+      'snapshots/' + snapshot + '/' + file,
+    )
+    if (content !== undefined) {
+      await mkdir(dirname(path), { recursive: true })
+      const temporary = path + '.tmp'
+      await writeFile(temporary, content)
+      try {
+        try {
+          await link(temporary, path)
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+          if ((await readFile(path, 'utf8')) !== content)
+            throw new LylflowError(
+              'WIKI_SNAPSHOT_STALE',
+              'Immutable snapshot content differs',
+            )
+        }
+      } finally {
+        await unlink(temporary)
+      }
+    }
+    const info = await stat(path)
+    if (info.size > this.limits.maxBytes)
+      throw new LylflowError(
+        'LIMIT',
+        'Snapshot page exceeds provider byte budget',
+      )
+    return readFile(path, 'utf8')
+  }
+  /** Serialize complete generations on the provider shared by every stage. */
+  snapshotOperation<T>(
+    repo: string,
+    signal: AbortSignal,
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    return this.generations.run(repo, signal, operation)
+  }
+  async deleteSnapshot(repo: string, snapshot: string): Promise<void> {
+    if (!/^\d+$/.test(repo) || !/^[a-f0-9]{64}$/.test(snapshot))
+      throw new LylflowError('WIKI_ID', 'Invalid snapshot location')
+    const layout = this.catalog
+      ? await this.catalog.writable(repo)
+      : {
+          repoId: repo,
+          version: 2 as const,
+          migrating: false,
+          root: join(this.root, 'projects', 'repo-' + repo),
+          wiki: '',
+          raw: '',
+        }
+    const path = await resolveProjectPath(
+      layout,
+      'root',
+      'snapshots/' + snapshot,
+    )
+    await rm(path, { recursive: true, force: true })
+  }
+  async read(id: string, internal = false): Promise<WikiPage | null> {
+    const repo = /repo-(\d+)\//.exec(id)?.[1]
+    if (
+      !internal &&
+      repo &&
+      this.store.get('wiki-projection', repo, z.boolean())
+    )
+      throw new LylflowError(
+        'WIKI_SYNCING',
+        'Project pages are synchronizing; retry later',
+      )
     const path = await this.path(id)
     let info
     try {
@@ -133,6 +231,11 @@ export class Wiki {
     }
   }
   listPage(repo: string, cursor: string, limit = this.limits.pageSize) {
+    if (this.store.get('wiki-projection', repo, z.boolean()))
+      throw new LylflowError(
+        'WIKI_SYNCING',
+        'Project pages are synchronizing; retry later',
+      )
     const rows = this.store.page('pages:' + repo, cursor, limit, this.pageBytes)
     return {
       items: rows
@@ -150,6 +253,7 @@ export class Wiki {
     sourceText?: string,
     forceRevision = false,
     signal: AbortSignal = new AbortController().signal,
+    managedRevision = false,
   ): Promise<
     | { kind: 'written'; id: string; digest: string; generation: number }
     | { kind: 'conflict'; candidateId: string }
@@ -205,7 +309,7 @@ export class Wiki {
           'WIKI_RECOVERY_REQUIRED',
           'Restart the Host to recover this page before continuing',
         )
-      const current = await this.read(id)
+      const current = await this.read(id, true)
       const now = new Date().toISOString()
       const sources = [...body.matchAll(/^Source (.+)$/gm)].map(
         (match) => match[1]!,
@@ -236,7 +340,9 @@ export class Wiki {
       const repo = /repo-(\d+)\//.exec(id)![1]!
       const hash = digest(text)
       if (
-        (current && (current.digest !== expected || !this.limits.exclusive)) ||
+        (current &&
+          (current.digest !== expected ||
+            (!this.limits.exclusive && !managedRevision))) ||
         (!current && expected !== undefined)
       ) {
         const candidateId = digest(JSON.stringify([repo, operationId]))
@@ -393,7 +499,7 @@ export class Wiki {
       if (!rows.length) break
       for (const row of rows) {
         const expected = z.string().parse(row.value)
-        const current = await this.read(row.id)
+        const current = await this.read(row.id, true)
         if (!current || current.digest === expected) {
           if (current) await unlink(await this.path(row.id))
           this.clearPage(row.id)
@@ -421,7 +527,7 @@ export class Wiki {
             requestDigest: z.string().optional(),
           })
           .parse(row.value)
-        const current = await this.read(row.id)
+        const current = await this.read(row.id, true)
         const repo = /repo-(\d+)\//.exec(row.id)![1]!
         if (this.catalog && (await this.catalog.resolve(repo)).version === 1) {
           cursor = row.id
@@ -615,6 +721,7 @@ export class Wiki {
     }
   }
   async close() {
+    await this.generations.close()
     await this.decisions.close()
     await this.queue.close()
   }
@@ -632,18 +739,22 @@ export class Wiki {
       )
     })
   }
-  async remove(id: string, expected?: string): Promise<boolean> {
+  async remove(
+    id: string,
+    expected?: string,
+    managedRevision = false,
+  ): Promise<boolean> {
     const repo = /repo-(\d+)\//.exec(id)?.[1] ?? ''
     const operation = this.queue.run(
       repo,
       new AbortController().signal,
       async () => {
         if (this.catalog) await this.catalog.writable(repo)
-        const current = await this.read(id)
+        const current = await this.read(id, managedRevision)
         if (!current) return false
         if (expected !== undefined && expected !== current.digest)
           throw new LylflowError('STALE', 'Document revision changed')
-        if (!this.limits.exclusive)
+        if (!this.limits.exclusive && !managedRevision)
           throw new LylflowError(
             'WIKI_CONFLICT',
             'External-edit roots require operator filesystem deletion',
@@ -729,7 +840,7 @@ export class Wiki {
         id: candidate.id,
         state: candidate.state,
         text: buffer.subarray(0, result.bytesRead).toString('utf8'),
-        currentDigest: (await this.read(candidate.id))?.digest ?? null,
+        currentDigest: (await this.read(candidate.id, true))?.digest ?? null,
       }
     } finally {
       await file.close()
@@ -811,7 +922,10 @@ export class Wiki {
             'INPUT',
             'Record a reason for rejecting this knowledge write',
           )
-        if ((await this.read(candidate.id))?.digest !== (expected ?? undefined))
+        if (
+          (await this.read(candidate.id, true))?.digest !==
+          (expected ?? undefined)
+        )
           throw new LylflowError(
             'STALE',
             'Page changed before the conflict decision',
@@ -839,7 +953,7 @@ export class Wiki {
           repo,
           new AbortController().signal,
           async () => {
-            const current = await this.read(candidate.id)
+            const current = await this.read(candidate.id, true)
             if (
               !current ||
               current.digest !== expected ||
@@ -942,7 +1056,7 @@ export class Wiki {
       }
       if (task.state !== 'blocked') continue
       const rejected = candidate.state === 'rejected'
-      const current = await this.read(candidate.id)
+      const current = await this.read(candidate.id, true)
       const generation = this.store.get(
         'wiki-generations',
         candidate.id,

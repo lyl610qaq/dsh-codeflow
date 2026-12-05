@@ -45,16 +45,32 @@ export class WebhookAdmission {
       }
     }
   }
-  async read(req: IncomingMessage): Promise<Buffer> {
+  async read(req: IncomingMessage, signal?: AbortSignal): Promise<Buffer> {
+    signal?.throwIfAborted()
+    const abort = () =>
+      req.destroy(
+        signal?.reason instanceof Error
+          ? signal.reason
+          : new Error('Webhook read aborted'),
+      )
+    signal?.addEventListener('abort', abort, { once: true })
     const chunks: Buffer[] = []
     let size = 0
-    for await (const chunk of req) {
-      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-      size += bytes.length
-      if (size > this.maxBody)
-        throw new LylflowError('LIMIT', 'Webhook body exceeds configured limit')
-      chunks.push(bytes)
+    try {
+      for await (const chunk of req) {
+        const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+        size += bytes.length
+        if (size > this.maxBody)
+          throw new LylflowError(
+            'LIMIT',
+            'Webhook body exceeds configured limit',
+          )
+        chunks.push(bytes)
+      }
+      signal?.throwIfAborted()
+      return Buffer.concat(chunks, size)
+    } finally {
+      signal?.removeEventListener('abort', abort)
     }
-    return Buffer.concat(chunks, size)
   }
 }

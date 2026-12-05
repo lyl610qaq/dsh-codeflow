@@ -23,7 +23,7 @@ export class SqliteStore {
     const version = Number(
       this.db.prepare('PRAGMA user_version').get()?.user_version,
     )
-    if (version > 2) {
+    if (version > 3) {
       this.db.close()
       throw new LylflowError(
         'VERSION',
@@ -31,8 +31,8 @@ export class SqliteStore {
       )
     }
     try {
-      if (version === 1 && path !== ':memory:') {
-        const backup = path + '.v1-backup.sqlite'
+      if ((version === 1 || version === 2) && path !== ':memory:') {
+        const backup = path + '.v' + version + '-backup.sqlite'
         if (!existsSync(backup)) {
           const temporary = backup + '.' + crypto.randomUUID() + '.tmp'
           this.db.prepare('VACUUM INTO ?').run(temporary)
@@ -41,12 +41,13 @@ export class SqliteStore {
         const reader = new DatabaseSync(backup, { readOnly: true })
         try {
           if (
-            reader.prepare('PRAGMA user_version').get()?.user_version !== 1 ||
+            reader.prepare('PRAGMA user_version').get()?.user_version !==
+              version ||
             reader.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok'
           )
             throw new LylflowError(
               'BACKUP',
-              'The v1 database backup is invalid',
+              'The v' + version + ' database backup is invalid',
             )
         } finally {
           reader.close()
@@ -65,7 +66,8 @@ export class SqliteStore {
       CREATE TABLE IF NOT EXISTS records (collection TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY(collection,id)) STRICT;
       CREATE TABLE IF NOT EXISTS active_imports (repo TEXT PRIMARY KEY, id TEXT NOT NULL) STRICT;
       CREATE INDEX IF NOT EXISTS runnable_tasks ON records(json_extract(value,'$.nextAt'),id) WHERE collection='tasks' AND json_extract(value,'$.state') NOT IN ('completed','blocked','cancelled');
-      PRAGMA user_version=2;
+      PRAGMA user_version=3;
+      DELETE FROM records WHERE collection='wiki-snapshot-refs' AND id IN (SELECT id FROM records WHERE collection='tasks' AND json_extract(value,'$.state') IN ('completed','cancelled'));
     `)
   }
   /** @returns A parsed record, fetched only by its primary key. */
@@ -155,6 +157,8 @@ export class SqliteStore {
       )
         throw new LylflowError('STALE', 'Task revision changed')
       this.put('tasks', task.id, Task.parse(task))
+      if (['completed', 'cancelled'].includes(task.state))
+        this.delete('wiki-snapshot-refs', task.id)
       if (['completed', 'cancelled', 'blocked'].includes(task.state))
         this.delete('merges', task.id)
       if (task.state === 'completed' && task.evidence.wikiInit)

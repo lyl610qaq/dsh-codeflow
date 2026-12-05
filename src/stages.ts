@@ -32,6 +32,9 @@ import { pushCandidate, fetchBase } from './github/transport.ts'
 import { WikiSource } from './wiki/kb-tasks.ts'
 import { resolveProjectPath } from './wiki/layout.ts'
 import { Migration } from './wiki/migration.ts'
+import { compileRepositoryWiki } from './wiki/compiler.ts'
+import { WikiSnapshots } from './wiki/snapshots.ts'
+import { createWikiReader } from './wiki/read-tool.ts'
 
 const Plan = z.object({
   kind: z.enum(['planned', 'clarification']),
@@ -209,17 +212,76 @@ export function createStages(
         checkpoint(task, { worktree })
         task.evidence.worktree = worktree
       }
-      const excerpts = await index.search(
-        task.target.repoId,
-        task.input.title + '\n' + task.input.body,
-        signal,
-      )
+      let disclosure
+      let wikiInput: string
+      if (repo(task).knowledgeManifest) {
+        const snapshots = new WikiSnapshots(wiki, config.wikiDisclosure)
+        let snapshot =
+          typeof task.evidence.wikiSnapshotId === 'string'
+            ? snapshots.get(task.evidence.wikiSnapshotId)
+            : snapshots.active(task.target.repoId)
+        if (!snapshot && typeof task.evidence.wikiSnapshotId === 'string')
+          throw new LylflowError(
+            'WIKI_SNAPSHOT_STALE',
+            'Pinned task snapshot is unavailable',
+          )
+        if (!snapshot)
+          snapshot = await compileRepositoryWiki(
+            await gitFor(task),
+            task.target.repoId,
+            repo(task).knowledgeManifest!,
+            worktree.baseCommit,
+            wiki,
+            config.wikiDisclosure,
+            signal,
+          )
+        snapshots.retain(snapshot.snapshotId, task.id)
+        if (!task.evidence.wikiSnapshotId)
+          checkpoint(task, { wikiSnapshotId: snapshot.snapshotId })
+        disclosure = createWikiReader(
+          snapshots,
+          snapshot,
+          config.wikiDisclosure,
+          worktree.baseCommit,
+          store.get(
+            'wiki-disclosure-usage',
+            task.id,
+            z.object({
+              reads: z.number().int().nonnegative(),
+              bytes: z.number().int().nonnegative(),
+            }),
+          ) ?? { reads: 0, bytes: 0 },
+          (usage) => store.put('wiki-disclosure-usage', task.id, usage),
+        )
+        wikiInput = JSON.stringify(
+          await disclosure.read(
+            {
+              pageId:
+                'projects/repo-' +
+                task.target.repoId +
+                '/concepts/project-overview',
+              lineCount: 10000,
+            },
+            true,
+          ),
+        )
+      } else {
+        wikiInput = JSON.stringify(
+          await index.search(
+            task.target.repoId,
+            task.input.title + '\n' + task.input.body,
+            signal,
+          ),
+        )
+      }
       const result = await runChild(
         ctx,
         handle.agent,
         worktree.path,
         phase,
-        prompt + '\nWiki\n' + JSON.stringify(excerpts),
+        prompt +
+          '\nWiki overview (use lylflow_wiki_read for linked modules and evidence)\n' +
+          wikiInput,
         phase === 'planning' ? planSchema : completedSchema,
         config,
         repo(task).checks,
@@ -236,6 +298,7 @@ export function createStages(
             parentId: handle.agent.id,
             phase,
           }),
+        disclosure,
       )
       return { result, worktree }
     } finally {
@@ -621,6 +684,31 @@ export function createStages(
         return { kind: 'advance', evidence: { pages: [id] } }
       }
       const git = await gitFor(task)
+      if (repo(task).knowledgeManifest) {
+        const commit =
+          typeof task.evidence.importCommit === 'string'
+            ? task.evidence.importCommit
+            : await fetchBase(port, config, repo(task), task.id, token, signal)
+        checkpoint(task, { importCommit: commit })
+        const snapshot = await compileRepositoryWiki(
+          git,
+          task.target.repoId,
+          repo(task).knowledgeManifest!,
+          commit,
+          wiki,
+          config.wikiDisclosure,
+          signal,
+        )
+        return {
+          kind: 'advance',
+          evidence: {
+            importCommit: commit,
+            wikiSnapshotId: snapshot.snapshotId,
+            pages: [],
+            sourceCommit: snapshot.sourceCommit,
+          },
+        }
+      }
       if (task.evidence.wikiInit) {
         await projectRules(
           config.wikiRoot,

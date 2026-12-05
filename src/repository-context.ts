@@ -84,6 +84,7 @@ export async function readRepository(
           [
             'AGENTS.md',
             'package.json',
+            'pom.xml',
             'tsconfig.json',
             'eslint.config.js',
             '.editorconfig',
@@ -107,7 +108,15 @@ export async function readRepository(
       for await (const entry of handle) {
         if (
           entry.name.startsWith('.') ||
-          ['node_modules', 'lib', 'dist', 'vendor'].includes(entry.name) ||
+          [
+            'node_modules',
+            'lib',
+            'dist',
+            'vendor',
+            'target',
+            'data',
+            'config',
+          ].includes(entry.name) ||
           entry.isSymbolicLink()
         )
           continue
@@ -115,7 +124,11 @@ export async function readRepository(
         if (entry.isDirectory()) {
           if (queue.length < limits.maxFiles) queue.push(child)
           else truncated = true
-        } else if (/\.(?:tsx?|jsx?|json|ya?ml|md)$/.test(entry.name))
+        } else if (
+          /\.(?:tsx?|jsx?|json|ya?ml|md|java|xml|sql|html|css)$/.test(
+            entry.name,
+          )
+        )
           await read(child, kind === 'structure' ? 'structure' : 'example')
         if (files.length >= limits.maxFiles || remaining <= 0) {
           truncated = true

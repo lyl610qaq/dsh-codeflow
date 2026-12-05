@@ -40,7 +40,8 @@
     "maxBody": 262144,
     "maxRequests": 8,
     "maxBytes": 2097152,
-    "label": "dsh:implement"
+    "label": "dsh:implement",
+    "intakeTimeoutMs": 8000
   },
   "github": {
     "credentialRef": "LYLFLOW_GITHUB_TOKEN",
@@ -48,7 +49,18 @@
     "maxBytes": 1048576,
     "sourceIds": [
       "github-primary"
-    ]
+    ],
+    "issueWatch": {
+      "enabled": false,
+      "intervalMs": 60000,
+      "overlapMs": 120000,
+      "rescanIntervalMs": 3600000,
+      "maxPagesPerSweep": 20,
+      "maxIssuesPerSweep": 2000,
+      "requestTimeoutMs": 15000,
+      "retryLimit": 5,
+      "maxBackoffMs": 900000
+    }
   },
   "embedding": {
     "url": "https://api.openai.com/v1/embeddings",
@@ -99,5 +111,18 @@
       ".json",
       ".log"
     ]
+  },
+  "wikiDisclosure": {
+    "overviewBytes": 6000,
+    "moduleBytes": 12000,
+    "detailBytes": 16000,
+    "totalBytes": 48000,
+    "maxReads": 8,
+    "maxPagesPerBuild": 128,
+    "maxSourceBytes": 262144,
+    "maxBuildBytes": 4194304,
+    "snapshotPollMs": 300000,
+    "snapshotHistory": 10,
+    "snapshotBytes": 268435456
   }
 }

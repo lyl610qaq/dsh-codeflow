@@ -1,5 +1,7 @@
 /** GitHub Issue normalization uses repository IDs rather than caller paths. */
 import { z } from 'zod'
+import { createHash } from 'node:crypto'
+import { LylflowError } from '../error.ts'
 import type { SqliteStore } from '../sqlite-store.ts'
 import type { GitHubApi } from './api.ts'
 import type { Route, RequirementSubmission } from '../store.ts'
@@ -15,6 +17,10 @@ export const IssueEvent = z.object({
       body: z.string().nullable(),
       updated_at: z.string(),
       html_url: z.url(),
+      labels: z
+        .array(z.union([z.string(), z.object({ name: z.string() })]))
+        .default([]),
+      pull_request: z.unknown().optional(),
     })
     .optional(),
   pull_request: z
@@ -31,6 +37,114 @@ export const IssueEvent = z.object({
     })
     .optional(),
 })
+export const Issue = IssueEvent.shape.issue.unwrap()
+/** Re-read current eligibility immediately before durable intake. */
+export async function eligibleIssue(
+  api: GitHubApi,
+  route: Route,
+  number: string,
+  label: string,
+  signal: AbortSignal,
+  delivery?: string,
+): Promise<RequirementSubmission | undefined> {
+  const response = await api.get(
+    '/repos/' + route.repository + '/issues/' + encodeURIComponent(number),
+    signal,
+  )
+  if (response.status === 429) throw new IssueRateLimit(response.retryAt)
+  if (response.status !== 200)
+    throw new LylflowError(
+      'GITHUB_RESPONSE',
+      'Current Issue read returned no body',
+    )
+  const issue = Issue.parse(response.value)
+  if (String(issue.number) !== number)
+    throw new LylflowError(
+      'GITHUB_IDENTITY',
+      'Current Issue number differs from requested number',
+    )
+  if (
+    issue.pull_request !== undefined ||
+    issue.state !== 'open' ||
+    !issue.labels.some(
+      (row) => (typeof row === 'string' ? row : row.name) === label,
+    )
+  )
+    return
+  const input = normalizeIssue(
+    {
+      action: 'observed',
+      repository: { id: Number(route.repoId), full_name: route.repository },
+      issue,
+    },
+    delivery ?? '',
+  )!
+  input.sourceProjectId = route.projectId
+  if (!delivery)
+    input.deliveryKey = [
+      'poll',
+      route.repoId,
+      number,
+      issue.updated_at,
+      createHash('sha256')
+        .update(JSON.stringify({ ...input, deliveryKey: undefined }))
+        .digest('hex'),
+    ].join(':')
+  return input
+}
+export class IssueRateLimit extends LylflowError {
+  constructor(readonly retryAt: number) {
+    super(
+      'GITHUB_RATE_LIMIT',
+      'GitHub rate limit reached; scan will resume after the reset time',
+    )
+  }
+}
+/** Webhook hints share the polling eligibility read and durable source handle. */
+export async function acceptIssueEvent(
+  api: GitHubApi,
+  route: Route,
+  event: z.infer<typeof IssueEvent>,
+  delivery: string,
+  label: string,
+  source: {
+    submit(
+      input: RequirementSubmission,
+      signal?: AbortSignal,
+    ): Promise<{ kind: 'accepted' | 'duplicate' | 'unmapped' }>
+  },
+  signal: AbortSignal,
+  wake?: () => void,
+): Promise<boolean> {
+  if (String(event.repository.id) !== route.repoId) return false
+  if (event.action === 'edited') {
+    wake?.()
+    return false
+  }
+  if (
+    !event.issue ||
+    !['opened', 'reopened', 'labeled'].includes(event.action) ||
+    (event.action === 'labeled' && event.label?.name !== label)
+  )
+    return false
+  const input = await eligibleIssue(
+    api,
+    route,
+    String(event.issue.number),
+    label,
+    signal,
+    delivery,
+  )
+  if (!input) return false
+  signal.throwIfAborted()
+  const result = await source.submit(input, signal)
+  if (result.kind === 'unmapped')
+    throw new LylflowError(
+      'GITHUB_UNMAPPED',
+      'GitHub Issue source route is unavailable',
+    )
+  return true
+}
 export function normalizeIssue(
   event: z.infer<typeof IssueEvent>,
   delivery: string,

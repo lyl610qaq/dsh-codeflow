@@ -109,3 +109,7 @@ submit 接收 `sourceProjectId`、`externalRequirementId`、`revision`、`delive
 执行结果见 [验证记录](docs/verification/dsh-kb.md)。离线闭环使用真实 HTTP、Git、SQLite、文件 Wiki、DSH AgentLoop、持久 Session 与受限检查进程，只替换外部 GitHub、模型和嵌入响应。实际 rc.5 runtime 与 Web 管理界面另行冒烟。
 
 真实 GitHub、模型、硅基流动嵌入及维护者人工合并已在隔离 profile 验证，结果见 [真实服务联调记录](docs/verification/real-services-2026-12-02.md)。公网自动投递与原生桌面完整交互按 [验收手册](docs/verification/public-webhook-desktop-acceptance.md) 另行执行，既有后台结果不代替这两项。首期单 Host；合并证据超过 100 文件或缺少文本补丁时阻塞。初始化只处理配置文档，暂不自动发现整个代码库或同步源文档删除。
+
+## Progressive project Wiki and Issue watch
+
+See [agent-scope setup](docs/agent-scope.md) for the Java repository example. A configured `knowledgeManifest` builds a pinned overview, module pages and source evidence; child tasks use the logged `lylflow_wiki_read` tool. `github.issueWatch.enabled` enables resumable labelled-Issue polling; inspect `/lylflow watch-status <projectId>` for scan health. Existing webhook signatures and independent Host checks remain required. Offline metrics accept independently annotated observations through `scripts/evaluate-wiki.ts`; they do not establish source truth by themselves.

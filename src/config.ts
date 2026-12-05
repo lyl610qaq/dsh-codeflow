@@ -21,6 +21,7 @@ export const ConfigSchema = z
           gitRemote: z.string().min(1).optional(),
           checks: CheckProfile,
           documents: z.array(z.string()).default(['README.md']),
+          knowledgeManifest: z.string().min(1).optional(),
         }),
       )
       .min(1),
@@ -32,12 +33,26 @@ export const ConfigSchema = z
       maxRequests: positive,
       maxBytes: positive,
       label: z.string().default('dsh:implement'),
+      intakeTimeoutMs: positive.max(9999).default(8000),
     }),
     github: z.object({
       sourceIds: z.array(z.string().min(1)).min(1),
       credentialRef: z.string().min(1),
       apiUrl: z.url().default('https://api.github.com'),
       maxBytes: positive,
+      issueWatch: z
+        .object({
+          enabled: z.boolean().default(false),
+          intervalMs: positive.default(60000),
+          overlapMs: positive.default(120000),
+          rescanIntervalMs: positive.default(3600000),
+          maxPagesPerSweep: positive.default(20),
+          maxIssuesPerSweep: positive.min(100).default(2000),
+          requestTimeoutMs: positive.default(15000),
+          retryLimit: z.number().int().nonnegative().default(5),
+          maxBackoffMs: positive.min(60000).default(900000),
+        })
+        .prefault({}),
     }),
     embedding: z.object({
       url: z.url(),
@@ -63,6 +78,21 @@ export const ConfigSchema = z
     agentPreset: z.string().min(1),
     implementationTools: z.array(z.string().min(1)).min(1),
     exclusiveWiki: z.boolean().default(false),
+    wikiDisclosure: z
+      .object({
+        overviewBytes: positive.default(6000),
+        moduleBytes: positive.default(12000),
+        detailBytes: positive.default(16000),
+        totalBytes: positive.default(48000),
+        maxReads: positive.default(8),
+        maxPagesPerBuild: positive.default(128),
+        maxSourceBytes: positive.default(262144),
+        maxBuildBytes: positive.default(4194304),
+        snapshotPollMs: positive.default(300000),
+        snapshotHistory: positive.default(10),
+        snapshotBytes: positive.default(268435456),
+      })
+      .prefault({}),
     wikiWeb: z
       .object({
         access: z

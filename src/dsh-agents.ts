@@ -13,6 +13,8 @@ import { registerRepositoryTools } from './repository-tools.ts'
 import { commandPort } from './subprocess.ts'
 import { readRepository } from './repository-context.ts'
 import { LylflowError } from './error.ts'
+import { registerWikiReadTool } from './wiki/read-tool.ts'
+import type { WikiReaderBinding } from './wiki/read-tool.ts'
 export async function runChild(
   ctx: Context,
   parent: Agent,
@@ -25,6 +27,7 @@ export async function runChild(
   signal: AbortSignal,
   gitAdminRoot?: string,
   recordChild?: (id: string) => void,
+  wikiBinding?: WikiReaderBinding,
 ): Promise<unknown> {
   const childId = SessionId(randomUUID())
   recordChild?.(childId)
@@ -33,6 +36,10 @@ export async function runChild(
     maxBytes: config.limits.contextBytes,
   }
   const brief = await readRepository(cwd, '.', 'conventions', limits)
+  if (wikiBinding)
+    brief.files = brief.files.filter(
+      (file) => file.role === 'explicit' && file.path.endsWith('AGENTS.md'),
+    )
   const unlisten = ctx.on('agent/created', ({ agent }) => {
     if (agent.id === childId) {
       setSandboxMode(
@@ -55,6 +62,7 @@ export async function runChild(
       if (phase === 'implementing' && gitAdminRoot)
         sandboxPolicy.registerWritableRoot(agent.session, gitAdminRoot)
       tools.restrict({
+        // Restrictions select inherited tools; registrations below remain local and callable.
         allow: phase === 'planning' ? [] : config.implementationTools,
       })
       agent.ctx.effect(() =>
@@ -67,6 +75,8 @@ export async function runChild(
           limits,
         ),
       )
+      if (wikiBinding)
+        agent.ctx.effect(() => registerWikiReadTool(agent.ctx, wikiBinding))
     }
     return undefined
   })

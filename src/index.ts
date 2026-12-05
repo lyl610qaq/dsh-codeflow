@@ -17,10 +17,11 @@ import { createStages } from './stages.ts'
 import { GitHubApi } from './github/api.ts'
 import {
   acceptMerge,
+  acceptIssueEvent,
   githubIssueReader,
   IssueEvent,
-  normalizeIssue,
 } from './github/issue-source.ts'
+import { IssueWatch } from './github/issue-watch.ts'
 import { verifyEvent, WebhookAdmission } from './github/webhook.ts'
 import { Wiki } from './wiki/provider.ts'
 import { WikiIndex } from './wiki/vector-index.ts'
@@ -33,6 +34,12 @@ import { createKbApi } from './wiki/kb-api.ts'
 import { createWikiAccess } from './wiki/kb-access.ts'
 import { Migration } from './wiki/migration.ts'
 import { WikiOperations } from './wiki/operations.ts'
+import { WikiRefresh } from './wiki/refresh.ts'
+import { compileRepositoryWiki } from './wiki/compiler.ts'
+import { WikiSnapshots } from './wiki/snapshots.ts'
+import { fetchBase } from './github/transport.ts'
+import { commandPort } from './subprocess.ts'
+import { Git } from './git.ts'
 import { z } from 'zod'
 import { writeFile } from 'node:fs/promises'
 import { LylflowError } from './error.ts'
@@ -178,6 +185,11 @@ export async function apply(ctx: Context, input: PluginConfig) {
       ),
     ]),
   )
+  cleanups.push(async () => {
+    intake.close()
+    for (const source of sources.values()) await source.close()
+  })
+  const watchers = new Map<string, IssueWatch>()
   const indexJobs = new IndexJobs(
     store,
     index,
@@ -189,6 +201,50 @@ export async function apply(ctx: Context, input: PluginConfig) {
     config.embedding.model,
     config.embedding.dimensions,
   )
+  const wikiRepositories = config.repositories.filter(
+    (repo) => repo.knowledgeManifest,
+  )
+  const refresh = new WikiRefresh(
+    store,
+    wikiRepositories.map((repo) => repo.repoId),
+    config.wikiDisclosure.snapshotPollMs,
+    {
+      async refresh(repoId, signal) {
+        const repo = wikiRepositories.find((item) => item.repoId === repoId)!
+        const port = commandPort(ctx)
+        const commit = await fetchBase(
+          port,
+          config,
+          repo,
+          'wiki-refresh-' + repoId,
+          () => credential(config.github.credentialRef),
+          signal,
+        )
+        if (
+          new WikiSnapshots(wiki, config.wikiDisclosure).active(repoId)
+            ?.sourceCommit === commit &&
+          !store.get('wiki-projection', repoId, z.boolean())
+        )
+          return false
+        await compileRepositoryWiki(
+          new Git(port, repo.localPath, repo.checks),
+          repoId,
+          repo.knowledgeManifest!,
+          commit,
+          wiki,
+          config.wikiDisclosure,
+          signal,
+        )
+        return true
+      },
+      report(error) {
+        ctx.logger.warn(
+          'Wiki refresh failed; inspect wiki-refresh storage status and repair the configured source',
+          error,
+        )
+      },
+    },
+  )
   const runner = createRunner(
     store,
     createStages(ctx, config, store, api, wiki, index, () =>
@@ -198,12 +254,34 @@ export async function apply(ctx: Context, input: PluginConfig) {
     {
       async runNext(signal) {
         return (
-          (await wiki.resumeConflicts()) || (await indexJobs.runNext(signal))
+          (await wiki.resumeConflicts()) ||
+          (await indexJobs.runNext(signal)) ||
+          (await refresh.runNext(signal))
         )
       },
     },
   )
   cleanups.push(() => runner.close())
+  for (const repo of config.repositories) {
+    const source = sources.get(repo.sourceId)
+    if (!source) continue
+    const watcher = new IssueWatch({
+      api,
+      store,
+      route: repo,
+      label: config.webhook.label,
+      source,
+      config: config.github.issueWatch,
+      wake: runner.wake,
+      report: (error) =>
+        ctx.logger.warn(
+          'Lylflow Issue watcher stopped or degraded; inspect watch-status and repair configuration or storage',
+          error,
+        ),
+    })
+    watchers.set(JSON.stringify([repo.sourceId, repo.projectId]), watcher)
+    cleanups.push(() => watcher.close())
+  }
   let stopManagement: (() => void) | undefined
   const migration = new Migration(
     catalog,
@@ -230,6 +308,27 @@ export async function apply(ctx: Context, input: PluginConfig) {
     )
       return
     const definitions = [
+      {
+        name: 'lylflow',
+        description: 'Inspect GitHub Issue watcher status',
+        handler: async (raw: string) => {
+          const [command, projectId] = raw.trim().split(/\s+/)
+          if (command !== 'watch-status' || !projectId)
+            throw new LylflowError(
+              'PROJECT',
+              'Use /lylflow watch-status <projectId>',
+            )
+          const matches = [...watchers.values()]
+            .map((watcher) => watcher.status())
+            .filter((status) => status.projectId === projectId)
+          if (!matches.length)
+            throw new LylflowError(
+              'PROJECT',
+              'Issue watcher project is not configured',
+            )
+          return JSON.stringify(matches)
+        },
+      },
       {
         name: 'wiki-init',
         description: 'Initialize project Wiki from committed Markdown',
@@ -419,13 +518,50 @@ export async function apply(ctx: Context, input: PluginConfig) {
   }
   let closing = false
   const requests = new Set<import('node:http').IncomingMessage>()
+  const webhookTasks = new Set<Promise<void>>()
+  const webhookControllers = new Set<AbortController>()
   const route = ctx.webServer.register({
     kind: 'exact',
     path: config.webhook.path,
     auth: 'anonymous',
     handler: async (req, res) => {
+      let finished!: () => void
+      const completion = new Promise<void>((resolve) => {
+        finished = resolve
+      })
+      webhookTasks.add(completion)
+      const controller = new AbortController()
+      webhookControllers.add(controller)
+      const deadline = setTimeout(
+        () =>
+          controller.abort(
+            new LylflowError(
+              'WEBHOOK_TIMEOUT',
+              'Issue intake deadline exceeded; polling will retry eligible Issues',
+            ),
+          ),
+        config.webhook.intakeTimeoutMs,
+      )
+      const signal = controller.signal
+      async function bounded<T>(operation: Promise<T>): Promise<T> {
+        signal.throwIfAborted()
+        let abort!: () => void
+        const cancelled = new Promise<never>((_resolve, reject) => {
+          abort = () => reject(signal.reason)
+          signal.addEventListener('abort', abort, { once: true })
+        })
+        try {
+          return await Promise.race([operation, cancelled])
+        } finally {
+          signal.removeEventListener('abort', abort)
+        }
+      }
       requests.add(req)
-      req.setTimeout(config.embedding.timeoutMs, () => req.destroy())
+      req.setTimeout(config.webhook.intakeTimeoutMs, () =>
+        controller.abort(
+          new LylflowError('WEBHOOK_TIMEOUT', 'Issue intake deadline exceeded'),
+        ),
+      )
       let release: (() => void) | undefined
       try {
         if (req.method !== 'POST') {
@@ -447,11 +583,12 @@ export async function apply(ctx: Context, input: PluginConfig) {
             'Missing GitHub signature headers',
           )
         const raw = verifyEvent(
-          await admission.read(req),
+          await admission.read(req, signal),
           signature,
-          await credential(config.webhook.secretRef),
+          await bounded(credential(config.webhook.secretRef)),
           config.webhook.maxBody,
         )
+        signal.throwIfAborted()
         if (closing) throw new LylflowError('CLOSED', 'Plugin is stopping')
         if (!['issues', 'pull_request'].includes(eventName)) {
           res.writeHead(204)
@@ -470,17 +607,22 @@ export async function apply(ctx: Context, input: PluginConfig) {
           return
         }
         let accepted = false
-        if (
-          eventName === 'issues' &&
-          event.action === 'labeled' &&
-          event.label?.name === config.webhook.label &&
-          event.issue?.state === 'open'
-        ) {
-          const input = normalizeIssue(event, delivery)!
-          input.sourceProjectId = repo.projectId
-          accepted =
-            (await sources.get(repo.sourceId)!.submit(input)).kind !==
-            'unmapped'
+        if (eventName === 'issues') {
+          accepted = await bounded(
+            acceptIssueEvent(
+              api,
+              repo,
+              event,
+              delivery,
+              config.webhook.label,
+              sources.get(repo.sourceId)!,
+              signal,
+              () =>
+                watchers
+                  .get(JSON.stringify([repo.sourceId, repo.projectId]))
+                  ?.wake(),
+            ),
+          )
         } else if (eventName === 'pull_request' && event.action === 'closed')
           accepted = acceptMerge(store, event)
         runner.wake()
@@ -499,18 +641,26 @@ export async function apply(ctx: Context, input: PluginConfig) {
           res.end()
         }
       } finally {
+        clearTimeout(deadline)
+        webhookControllers.delete(controller)
         release?.()
         requests.delete(req)
+        webhookTasks.delete(completion)
+        finished()
       }
     },
   })
   cleanups.push(async () => {
     closing = true
     stopManagement?.()
+    route()
+    for (const controller of webhookControllers)
+      controller.abort(new LylflowError('CLOSED', 'Plugin is stopping'))
+    const stopping = [...watchers.values()].map((watcher) => watcher.close())
+    for (const request of requests) request.destroy()
+    await Promise.all([...stopping, ...webhookTasks])
     await managementOperations.close()
     intake.close()
-    route()
-    for (const request of requests) request.destroy()
     for (const disposers of commandDisposers.values())
       for (const dispose of disposers) dispose()
     for (const source of sources.values()) await source.close()
@@ -518,4 +668,5 @@ export async function apply(ctx: Context, input: PluginConfig) {
   })
 
   runner.wake()
+  for (const watcher of watchers.values()) watcher.start()
 }
