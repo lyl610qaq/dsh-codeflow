@@ -189,10 +189,10 @@ async function runFixture(configPath) {
           ? 'Published A. The committed feature exports value A.'
           : 'Repository documentation and coding conventions.',
       }
-    if (text.includes('Implement and commit the following plan')) {
-      if (!text.includes('Fixture commit created'))
-        return { __tool: 'fixture_commit' }
-      return { summary: 'Feature committed' }
+    if (text.includes('Implement the following plan')) {
+      if (!text.includes('Fixture edits completed'))
+        return { __tool: 'fixture_edit' }
+      return { summary: 'Feature edited' }
     }
     if (text.includes('Requirement B') || text.includes('Requirement C'))
       return {
@@ -213,9 +213,8 @@ async function runFixture(configPath) {
   ctx.effect(() =>
     ctx.tools.register(
       defineTool({
-        name: 'fixture_commit',
-        description:
-          'Write and commit the fixture feature in the assigned checkout',
+        name: 'fixture_edit',
+        description: 'Write the fixture feature in the assigned checkout',
         parameters: {},
         output: {
           schema: { type: 'string' },
@@ -229,19 +228,7 @@ async function runFixture(configPath) {
             join(cwd, 'feature.mjs'),
             'export const value = "A"\n',
           )
-          git(cwd, 'add', 'feature.mjs')
-          git(
-            cwd,
-            '-c',
-            'user.name=Fixture',
-            '-c',
-            'user.email=fixture@example.invalid',
-            'commit',
-            '--allow-empty',
-            '-m',
-            'Implement A',
-          )
-          return 'Fixture commit created'
+          return 'Fixture edits completed'
         },
       }),
     ),

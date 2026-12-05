@@ -35,6 +35,7 @@ import { Migration } from './wiki/migration.ts'
 import { compileRepositoryWiki } from './wiki/compiler.ts'
 import { WikiSnapshots } from './wiki/snapshots.ts'
 import { createWikiReader } from './wiki/read-tool.ts'
+import { commitImplementation } from './host-commit.ts'
 
 const Plan = z.object({
   kind: z.enum(['planned', 'clarification']),
@@ -434,10 +435,20 @@ export function createStages(
       const { worktree } = await child(
         task,
         'implementing',
-        'Implement and commit the following plan. Use the repository tools and configured checks.\n' +
+        'Implement the following plan. Edit the assigned files and return a summary. The Host records the candidate commit and independently runs the configured checks after you finish. Do not run git add or git commit, change Git permissions, or investigate the Harness implementation.\n' +
           JSON.stringify(task.evidence.plan) +
           '\nPrevious check failure\n' +
           (task.error ?? ''),
+        signal,
+      )
+      await commitImplementation(
+        port,
+        worktree.path,
+        worktree.repositoryRoot,
+        worktree.branch,
+        config.dataRoot,
+        repo(task).checks,
+        'Implement requirement ' + task.input.externalRequirementId,
         signal,
       )
       const git = new Git(port, worktree.path, repo(task).checks)

@@ -70,7 +70,12 @@ async function start(config: string) {
             Error(
               'Unexpected blocked task\n' +
                 JSON.stringify(
-                  messages.filter((message) => message.type === 'task').at(-1),
+                  messages
+                    .filter((message) => message.type === 'task')
+                    .map((message) => ({
+                      state: message.task.state,
+                      error: message.task.error,
+                    })),
                 ) +
                 '\n' +
                 output,
@@ -168,7 +173,7 @@ test('A survives a Host crash and B receives its merged code and Wiki in a real 
       wikiRoot: join(root, 'knowledge'),
       exclusiveWiki: true,
       agentPreset: 'fixture',
-      implementationTools: ['fixture_commit'],
+      implementationTools: ['fixture_edit'],
       operatorSessionIds: ['operator'],
       repositories: [
         route,

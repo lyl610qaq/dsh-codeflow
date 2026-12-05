@@ -8,8 +8,8 @@ Windows 检查 argv 使用固定部署文本：
 
 ```json
 {
-  "compile": ["C:/Windows/System32/cmd.exe", "/d", "/c", "mvnw.cmd -B -DskipTests package"],
-  "unit": ["C:/Windows/System32/cmd.exe", "/d", "/c", "mvnw.cmd -B test"],
+  "compile": ["pwsh", "-NoProfile", "-NonInteractive", "-Command", "& .\\mvnw.cmd -B -DskipTests package; exit $LASTEXITCODE"],
+  "unit": ["pwsh", "-NoProfile", "-NonInteractive", "-Command", "& .\\mvnw.cmd -B test; exit $LASTEXITCODE"],
   "timeoutMs": 600000,
   "outputBytes": 1048576,
   "graceMs": 5000
@@ -27,3 +27,7 @@ Host 环境需有可用 JDK，当前本机使用 `C:/computerSoftware/jdk21`。�
 验证记录：最终插件回归 52 个文件、104 项通过；构建、类型检查通过。目标项目 Maven 全量 682 项，2 项既有集成测试跳过。真实 GitHub 只读扫描成功，未派发实现任务。部署状态与限制见目标工作树的 `docs/operations/wiki-issue-acceptance.md`。
 
 当前源码宿主兼容范围包括 DSH `0.2.3-alpha.3` 与 Cordis `4.2.0-alpha.2`。CLI 常驻部署使用独立 `agent-scope-watch` profile；`desktop` profile 由 Electron 管理。
+
+Windows linked-worktree 候选提交由 Host 记录，模型只编辑和返回总结。Host 核对所属仓库、已登记 Git 管理目录和分支，禁用 hooks 与签名，拒绝会执行脚本的 clean/process filters；编译和测试仍在既有沙箱中独立运行。无需向模型授予原仓库 `.git` 的写权限。
+
+实际部署应把 `pwsh` 解析为已安装可执行文件的绝对路径。Windows 沙箱内运行 Mockito inline 测试时，向 Surefire 的 `argLine` 提供对应依赖版本的 `-javaagent:<mockito-core.jar>`，避免动态挂载受限；不要关闭产品沙箱或跳过测试。当前部署解析的 Mockito 版本为 `5.20.0`。

@@ -25,7 +25,7 @@ export async function runChild(
   config: Config,
   checks: Config['repositories'][number]['checks'],
   signal: AbortSignal,
-  gitAdminRoot?: string,
+  _gitAdminRoot?: string,
   recordChild?: (id: string) => void,
   wikiBinding?: WikiReaderBinding,
 ): Promise<unknown> {
@@ -59,8 +59,7 @@ export async function runChild(
           'AGENT_POLICY',
           'Child preset grants writable roots outside its checkout',
         )
-      if (phase === 'implementing' && gitAdminRoot)
-        sandboxPolicy.registerWritableRoot(agent.session, gitAdminRoot)
+      // Candidate Git metadata is written by the Host after the child finishes.
       tools.restrict({
         // Restrictions select inherited tools; registrations below remain local and callable.
         allow: phase === 'planning' ? [] : config.implementationTools,
