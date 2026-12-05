@@ -1,5 +1,5 @@
 diff --git a/client/bundle.js b/client/bundle.js
-index c311100018c4e917d0330c642d4a0468aaed58c5..2be973802e225e732872b6b87cb4bd70feb74e5f 100644
+index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662fa37f496 100644
 --- a/client/bundle.js
 +++ b/client/bundle.js
 @@ -37,8 +37,32 @@ window.__ModuleLoader__.load({
@@ -578,6 +578,21 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..2be973802e225e732872b6b87cb4bd70
          hits.map((hit, i) => h('div', { className: 'kb-hit', key: i },
            h('button', { className: 'kb-hit-file', onClick: () => onNav({ kind: 'doc', rel: hit.rel }) }, '📄', hit.rel),
            h('button', { className: 'kb-item', style: { width: 'auto', display: 'inline-flex', marginLeft: 8, padding: '0 6px', fontSize: 11 }, onClick: () => onAt(hit.rel) }, '@'),
+@@ -1478,12 +1606,12 @@ window.__ModuleLoader__.load({
+           h('div', { className: 'kb-q-main' },
+             h('div', { className: 'kb-q-name' },
+               h('span', { className: `kb-chip ${it.status}` }, qStatusLabel(tt, it.status)),
+-              ' ', it.rel.split('/').pop(),
++              ' ', (it.rel || it.name || it.id).split('/').pop(),
+               it.chunk ? h('span', { className: 'kb-q-time' }, tt('qChunk', { idx: it.chunk.idx, total: it.chunk.total })) : null,
+               it.attempts > 1 ? h('span', { className: 'kb-q-time' }, tt('qAttempt', { n: it.attempts })) : null,
+             ),
+             h('div', { className: 'kb-q-rel' }, `[${
+-              kbName(it.kbId)}] ${it.rel}`),
++              kbName(it.kbId)}] ${it.rel || it.name || it.id}`),
+             it.note ? h('div', { className: `kb-q-note${it.status === 'failed' ? ' err' : ''}`, title: it.error || it.note }, it.note || it.error) : null,
+             it.error && it.note ? h('div', { className: 'kb-q-note err', title: it.error }, it.error) : null,
+           ),
 @@ -1560,7 +1688,7 @@ window.__ModuleLoader__.load({
      let kbRootCache = null // { root, at }
      async function fetchKbRoot() {
@@ -830,7 +845,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..2be973802e225e732872b6b87cb4bd70
          try {
            composerScope = null
 diff --git a/client/index.js b/client/index.js
-index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..cd73fe52108cc0333e2f8d6f3d54b815b5d3552e 100644
+index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc859a335854 100644
 --- a/client/index.js
 +++ b/client/index.js
 @@ -27,8 +27,32 @@ const API = (() => {
@@ -1409,6 +1424,21 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..cd73fe52108cc0333e2f8d6f3d54b815
      hits.map((hit, i) => h('div', { className: 'kb-hit', key: i },
        h('button', { className: 'kb-hit-file', onClick: () => onNav({ kind: 'doc', rel: hit.rel }) }, '📄', hit.rel),
        h('button', { className: 'kb-item', style: { width: 'auto', display: 'inline-flex', marginLeft: 8, padding: '0 6px', fontSize: 11 }, onClick: () => onAt(hit.rel) }, '@'),
+@@ -1468,12 +1596,12 @@ function QueueView(props) {
+       h('div', { className: 'kb-q-main' },
+         h('div', { className: 'kb-q-name' },
+           h('span', { className: `kb-chip ${it.status}` }, qStatusLabel(tt, it.status)),
+-          ' ', it.rel.split('/').pop(),
++          ' ', (it.rel || it.name || it.id).split('/').pop(),
+           it.chunk ? h('span', { className: 'kb-q-time' }, tt('qChunk', { idx: it.chunk.idx, total: it.chunk.total })) : null,
+           it.attempts > 1 ? h('span', { className: 'kb-q-time' }, tt('qAttempt', { n: it.attempts })) : null,
+         ),
+         h('div', { className: 'kb-q-rel' }, `[${
+-          kbName(it.kbId)}] ${it.rel}`),
++          kbName(it.kbId)}] ${it.rel || it.name || it.id}`),
+         it.note ? h('div', { className: `kb-q-note${it.status === 'failed' ? ' err' : ''}`, title: it.error || it.note }, it.note || it.error) : null,
+         it.error && it.note ? h('div', { className: 'kb-q-note err', title: it.error }, it.error) : null,
+       ),
 @@ -1550,7 +1678,7 @@ function insertComposerText(composerScope, sessionId, input, text) {
  let kbRootCache = null // { root, at }
  async function fetchKbRoot() {

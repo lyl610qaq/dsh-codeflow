@@ -31,3 +31,5 @@ Host 环境需有可用 JDK，当前本机使用 `C:/computerSoftware/jdk21`。�
 Windows linked-worktree 候选提交由 Host 记录，模型只编辑和返回总结。Host 核对所属仓库、已登记 Git 管理目录和分支，禁用 hooks 与签名，拒绝会执行脚本的 clean/process filters；编译和测试仍在既有沙箱中独立运行。无需向模型授予原仓库 `.git` 的写权限。
 
 实际部署应把 `pwsh` 解析为已安装可执行文件的绝对路径。Windows 沙箱内运行 Mockito inline 测试时，向 Surefire 的 `argLine` 提供对应依赖版本的 `-javaagent:<mockito-core.jar>`，避免动态挂载受限；不要关闭产品沙箱或跳过测试。当前部署解析的 Mockito 版本为 `5.20.0`。
+
+任务进度入口为知识库中的 Distill（蒸馏队列）。Host 队列响应提供兼容客户端的 `rel` 展示引用；客户端也支持旧 Host 的 `name` / `id` 引用，以便运行中升级后刷新页面仍可打开队列。任务阶段在卡片中显示，PR 生成后显示 `awaiting_merge`。

@@ -553,6 +553,7 @@ export function createKbApi(options: {
               items: items.map((task) => ({
                 id: task.id,
                 name: task.input.title,
+                rel: task.input.title,
                 kbId: kb,
                 status:
                   task.state === 'completed'
