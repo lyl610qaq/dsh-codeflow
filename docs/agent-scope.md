@@ -25,3 +25,5 @@ Host 环境需有可用 JDK，当前本机使用 `C:/computerSoftware/jdk21`。�
 本页不包含凭据值。启用前应确认安装的是本分支构建产物，并在宿主 profile 中配置仓库、凭据引用和 operator session。生产监听健康与真实模型验收分别记录，不能从单元测试结果推断已部署。
 
 验证记录：最终插件回归 52 个文件、104 项通过；构建、类型检查通过。目标项目 Maven 全量 682 项，2 项既有集成测试跳过。真实 GitHub 只读扫描成功，未派发实现任务。部署状态与限制见目标工作树的 `docs/operations/wiki-issue-acceptance.md`。
+
+当前源码宿主兼容范围包括 DSH `0.2.3-alpha.3` 与 Cordis `4.2.0-alpha.2`。CLI 常驻部署使用独立 `agent-scope-watch` profile；`desktop` profile 由 Electron 管理。

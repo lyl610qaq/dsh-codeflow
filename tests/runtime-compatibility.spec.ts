@@ -11,7 +11,7 @@ const require = createRequire(
 const semver = require('semver')
 
 test('supports the installed desktop runtime and the development runtime', () => {
-  for (const version of ['0.2.2-rc.5', '0.2.3-alpha.2']) {
+  for (const version of ['0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3']) {
     expect(
       semver.satisfies(version, manifest.engines.dsh, {
         includePrerelease: true,
