@@ -82,6 +82,18 @@ test('the Distill view renders real Host Issue queue responses', async () => {
     )
     expect(response.status).toBe(200)
     const data = await response.json()
+    expect(data.stats).toMatchObject({
+      running: 1,
+      done: 0,
+      queued: 0,
+      failed: 0,
+      skipped: 0,
+    })
+    expect(data.items[0]).toMatchObject({
+      status: 'running',
+      note: 'awaiting_merge',
+      retryable: false,
+    })
     const require = createRequire(import.meta.url)
     const source = await readFile(
       join(
@@ -119,6 +131,7 @@ test('the Distill view renders real Host Issue queue responses', async () => {
     })
     expect(container.textContent).toContain('Issue 2 red button')
     expect(container.textContent).toContain('awaiting_merge')
+    expect(container.querySelectorAll('.kb-q-acts button')).toHaveLength(0)
     const oldHost = {
       ...data,
       items: data.items.map((item: Record<string, unknown>) => {
@@ -141,6 +154,40 @@ test('the Distill view renders real Host Issue queue responses', async () => {
     })
     expect(container.textContent).toContain('Issue 2 red button')
     expect(container.textContent).toContain('awaiting_merge')
+    const completed = store.task('issue-2')!
+    store.save({ ...completed, state: 'completed' })
+    store.save({ ...completed, id: 'second-done', state: 'completed' })
+    store.save({
+      ...completed,
+      id: 'z-foreign',
+      target: { ...completed.target, repoId: '777' },
+      state: 'completed',
+    })
+    config.limits.pageRows = 1
+    const finished = await (
+      await fetch(
+        'http://127.0.0.1:' +
+          address.port +
+          '/dsh-kb/api/queue?kb=repo-' +
+          target.repoId,
+      )
+    ).json()
+    expect(finished.stats).toMatchObject({ done: 2, running: 0 })
+    expect(finished.items).toHaveLength(1)
+    expect(finished.items[0].retryable).toBe(false)
+    await act(async () =>
+      root.render(
+        React.createElement(QueueView, {
+          data: finished,
+          kbs: [],
+          onAction() {},
+          onNav() {},
+          onHint() {},
+          onToggleDistill() {},
+        }),
+      ),
+    )
+    expect(container.querySelectorAll('.kb-q-acts button')).toHaveLength(0)
   } finally {
     await act(async () => root.unmount())
     container.remove()

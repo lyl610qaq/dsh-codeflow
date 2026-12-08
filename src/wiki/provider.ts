@@ -21,6 +21,17 @@ import { resolveProjectPath } from './layout.ts'
 import type { ProjectCatalog } from './layout.ts'
 import { parseDocument, stringify } from 'yaml'
 import { PageId } from './types.ts'
+import { AdmissionToken } from '../evaluation/admission.ts'
+import type { EvaluationAdmission } from '../evaluation/admission.ts'
+import type { Candidate } from '../evaluation/types.ts'
+import { candidateDigest } from '../evaluation/rules.ts'
+import {
+  holdPageRevision,
+  canIndexRevision,
+} from '../evaluation/eligibility.ts'
+export type WriteResult =
+  | { kind: 'written'; id: string; digest: string; generation: number }
+  | { kind: 'conflict'; candidateId: string }
 const Metadata = z.object({
   id: z.string(),
   title: z.string(),
@@ -53,14 +64,26 @@ function decode(text: string) {
     typeof frontmatter.title === 'string'
       ? frontmatter.title
       : (lines[0]?.replace(/^# /, '') ?? '')
+  const body = content.startsWith('# ') ? lines.slice(2).join('\n') : content
+  let decodedBody = body.trimEnd()
+  if (frontmatter.lylflowBodyEncoding === 'exact-v1') {
+    decodedBody = body
+    if (body.endsWith('\n')) decodedBody = body.slice(0, -1)
+  }
   return {
     title,
     frontmatter,
-    body: content.startsWith('# ')
-      ? lines.slice(2).join('\n').trimEnd()
-      : content.trimEnd(),
+    body: decodedBody,
   }
 }
+/** Decode selected Markdown with the provider's frontmatter and heading rules.
+ * @param text - Complete selected Markdown document.
+ * @returns Parsed title, body and frontmatter.
+ */
+export function decodeWikiDocument(text: string) {
+  return decode(text)
+}
+
 export class Wiki {
   private readonly queue: ProjectWriteQueue
   private readonly decisions: ProjectWriteQueue
@@ -77,6 +100,7 @@ export class Wiki {
       historyVersions?: number
     },
     readonly catalog?: ProjectCatalog,
+    public admission?: EvaluationAdmission,
   ) {
     this.queue = new ProjectWriteQueue(limits.queuedWrites ?? limits.pageSize)
     this.generations = new ProjectWriteQueue(
@@ -254,10 +278,8 @@ export class Wiki {
     forceRevision = false,
     signal: AbortSignal = new AbortController().signal,
     managedRevision = false,
-  ): Promise<
-    | { kind: 'written'; id: string; digest: string; generation: number }
-    | { kind: 'conflict'; candidateId: string }
-  > {
+    evaluated?: AdmissionToken,
+  ): Promise<WriteResult> {
     const repoId = /repo-(\d+)\//.exec(id)?.[1] ?? ''
     const operation = this.queue.run(repoId, signal, async () => {
       if (this.catalog) await this.catalog.writable(repoId)
@@ -277,6 +299,19 @@ export class Wiki {
             'STALE',
             'Operation ID was reused with different input',
           )
+        if (savedCandidate.evaluated && !this.limits.exclusive) {
+          const file = await this.candidate(repoId, savedCandidateId)
+          holdPageRevision(this.store, {
+            repoId,
+            pageId: id,
+            allowedDigest: savedCandidate.evaluated.expectedDigest,
+            allowedGeneration: savedCandidate.evaluated.expectedGeneration,
+            operationId: savedCandidateId,
+            blockedDigest: digest(file.text),
+            reason:
+              'Automatic conflict requires evaluated selection before external changes can be indexed.',
+          })
+        }
         return { kind: 'conflict' as const, candidateId: savedCandidateId }
       }
       const previous = this.store.get(
@@ -310,11 +345,72 @@ export class Wiki {
           'Restart the Host to recover this page before continuing',
         )
       const current = await this.read(id, true)
+      let evaluationConflict = false
+      if (evaluated) {
+        if (!this.admission)
+          throw new LylflowError(
+            'EVALUATION_ADMISSION',
+            'Evaluation admission is unavailable',
+          )
+        if (evaluated.pageId !== id)
+          throw new LylflowError(
+            'EVALUATION_ADMISSION',
+            'Evaluation refers to another page',
+          )
+        const candidate = this.admission.store.candidate(
+          evaluated.repoId,
+          evaluated.candidateId,
+        )
+        if (
+          !candidate ||
+          candidateDigest({ ...candidate, title, body }) !==
+            evaluated.candidateDigest ||
+          (sourceText !== undefined &&
+            (decode(sourceText).title !== title ||
+              decode(sourceText).body !== body))
+        )
+          throw new LylflowError(
+            'EVALUATION_ADMISSION',
+            'Write content differs from the accepted candidate',
+          )
+        try {
+          this.admission.assertCurrent(evaluated, current)
+        } catch (error) {
+          if (
+            !(error instanceof LylflowError) ||
+            error.code !== 'LYLFLOW_WIKI_CONFLICT'
+          )
+            throw error
+          evaluationConflict = true
+        }
+        if (
+          !evaluationConflict &&
+          current?.title === title &&
+          current.body === body &&
+          this.store.get('pages:' + repoId, id, Metadata)?.digest ===
+            current.digest
+        ) {
+          const result = {
+            kind: 'written' as const,
+            id,
+            digest: current.digest,
+            generation: this.store.get('wiki-generations', id, z.number()) ?? 0,
+          }
+          this.store.transaction(() => {
+            this.admission!.bind(evaluated, result)
+            this.store.put('wiki-operations', operationKey, {
+              ...result,
+              requestDigest,
+            })
+          })
+          return result
+        }
+      }
       const now = new Date().toISOString()
       const sources = [...body.matchAll(/^Source (.+)$/gm)].map(
         (match) => match[1]!,
       )
-      const text =
+      let text =
         sourceText ??
         '---\n' +
           stringify({
@@ -323,6 +419,7 @@ export class Wiki {
             author: 'Lylflow',
             created: now,
             ...current?.frontmatter,
+            ...(evaluated ? { lylflowBodyEncoding: 'exact-v1' } : {}),
             title,
             sources,
             updated: now,
@@ -330,7 +427,7 @@ export class Wiki {
           '---\n# ' +
           title.replaceAll('\n', ' ') +
           '\n\n' +
-          body.trim() +
+          (evaluated ? body : body.trim()) +
           '\n'
       if (Buffer.byteLength(text) > this.limits.maxBytes)
         throw new LylflowError(
@@ -338,8 +435,9 @@ export class Wiki {
           'Generated Wiki page exceeds byte limit',
         )
       const repo = /repo-(\d+)\//.exec(id)![1]!
-      const hash = digest(text)
+      let hash = digest(text)
       if (
+        evaluationConflict ||
         (current &&
           (current.digest !== expected ||
             (!this.limits.exclusive && !managedRevision))) ||
@@ -351,22 +449,58 @@ export class Wiki {
           await writeFile(candidatePath, text, { flag: 'wx' })
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-          if ((await readFile(candidatePath, 'utf8')) !== text)
+          const candidateFile = await open(candidatePath, 'r')
+          let existing: string
+          try {
+            const bytes = Buffer.alloc(this.limits.maxBytes + 1)
+            const result = await candidateFile.read(bytes, 0, bytes.length, 0)
+            if (result.bytesRead > this.limits.maxBytes)
+              throw new LylflowError(
+                'LIMIT',
+                'Saved conflict exceeds the page byte budget',
+              )
+            existing = bytes.subarray(0, result.bytesRead).toString('utf8')
+          } finally {
+            await candidateFile.close()
+          }
+          const decoded = decode(existing)
+          const expectedBody = evaluated ? body : body.trim()
+          let different =
+            decoded.title !== title || decoded.body !== expectedBody
+          if (sourceText !== undefined) different = existing !== sourceText
+          if (different)
             throw new LylflowError(
               'STALE',
               'Operation ID has different candidate content',
             )
+          text = existing
+          hash = digest(existing)
         }
-        if (!this.store.get('conflicts:' + repo, candidateId, Conflict))
-          this.store.put('conflicts:' + repo, candidateId, {
-            candidateId,
-            id,
-            title,
-            path: candidatePath,
-            state: 'pending',
-            expected: expected ?? null,
-            inputDigest: requestDigest,
-          })
+        this.store.transaction(() => {
+          if (!this.store.get('conflicts:' + repo, candidateId, Conflict))
+            this.store.put('conflicts:' + repo, candidateId, {
+              candidateId,
+              id,
+              title,
+              path: candidatePath,
+              state: 'pending',
+              expected: expected ?? null,
+              inputDigest: requestDigest,
+              evaluated,
+              taskId: evaluated?.taskId,
+            })
+          if (evaluated && !this.limits.exclusive)
+            holdPageRevision(this.store, {
+              repoId: repo,
+              pageId: id,
+              allowedDigest: evaluated.expectedDigest,
+              allowedGeneration: evaluated.expectedGeneration,
+              operationId: candidateId,
+              blockedDigest: hash,
+              reason:
+                'Automatic conflict requires evaluated selection before external changes can be indexed.',
+            })
+        })
         return { kind: 'conflict' as const, candidateId }
       }
       if (current?.digest === hash && !forceRevision) {
@@ -379,6 +513,8 @@ export class Wiki {
         this.store.put('wiki-operations', operationKey, {
           ...result,
           requestDigest,
+          evaluated,
+          canonicalDigest: evaluated?.candidateDigest,
         })
         return result
       }
@@ -417,6 +553,8 @@ export class Wiki {
           text,
           operationId,
           requestDigest,
+          evaluated,
+          canonicalDigest: evaluated?.candidateDigest,
         })
         if (current)
           this.store.put(
@@ -449,7 +587,12 @@ export class Wiki {
           await unlink(temporary)
         }
       }
-      this.finishPending(id, { metadata, operationId, requestDigest })
+      this.finishPending(id, {
+        metadata,
+        operationId,
+        requestDigest,
+        evaluated,
+      })
       await this.refreshProject(repo)
       const historyCollection = 'wiki-history:' + repo + ':' + digest(id)
       let excess =
@@ -475,6 +618,138 @@ export class Wiki {
       }
     })
     return operation
+  }
+  /** Automatic writers must supply Host authorization for the exact semantic content. */
+  async writeEvaluated(
+    candidate: Candidate,
+    token: AdmissionToken,
+    signal: AbortSignal,
+  ): Promise<WriteResult> {
+    if (
+      !this.admission ||
+      candidateDigest(candidate) !== token.candidateDigest ||
+      candidate.candidateId !== token.candidateId ||
+      candidate.taskId !== token.taskId ||
+      candidate.repoId !== token.repoId ||
+      candidate.pageId !== token.pageId ||
+      candidate.expectedDigest !== token.expectedDigest ||
+      candidate.expectedGeneration !== token.expectedGeneration
+    )
+      throw new LylflowError(
+        'EVALUATION_ADMISSION',
+        'Evaluated content differs from its authorization',
+      )
+    return this.writeIfRevision(
+      candidate.pageId,
+      candidate.expectedDigest ?? undefined,
+      candidate.title,
+      candidate.body,
+      'evaluation-' + token.reportId,
+      undefined,
+      false,
+      signal,
+      this.limits.exclusive,
+      token,
+    )
+  }
+  /** Admit externally saved selection without changing its file bytes.
+   * @param candidate - Evaluated content and observed baseline.
+   * @param token - Host authorization for this exact candidate.
+   * @param selectedText - Complete selected external document.
+   * @param signal - Host-owned cancellation signal.
+   * @returns Confirmed digest and recorded generation.
+   */
+  async confirmEvaluatedExternal(
+    candidate: Candidate,
+    token: AdmissionToken,
+    selectedText: string,
+    signal: AbortSignal,
+  ): Promise<Extract<WriteResult, { kind: 'written' }>> {
+    return this.queue.run(candidate.repoId, signal, async () => {
+      if (
+        this.limits.exclusive ||
+        !this.admission ||
+        candidateDigest(candidate) !== token.candidateDigest ||
+        token.pageId !== candidate.pageId
+      )
+        throw new LylflowError(
+          'EVALUATION_ADMISSION',
+          'External confirmation has no matching evaluation authorization',
+        )
+      const current = await this.read(candidate.pageId, true)
+      if (
+        !current ||
+        current.text !== selectedText ||
+        current.title !== candidate.title ||
+        current.body !== candidate.body
+      )
+        throw new LylflowError(
+          'STALE',
+          'External selection changed during evaluation; read and select its current revision',
+        )
+      const operationId = 'evaluation-' + token.reportId
+      const operation = this.store.get(
+        'wiki-operations',
+        candidate.repoId + '/' + operationId,
+        z.object({
+          kind: z.literal('written'),
+          id: z.string(),
+          digest: z.string(),
+          generation: z.number(),
+        }),
+      )
+      if (operation) {
+        this.admission.assertReport(token)
+        if (
+          operation.digest !== current.digest ||
+          this.store.get('wiki-generations', candidate.pageId, z.number()) !==
+            operation.generation
+        )
+          throw new LylflowError(
+            'STALE',
+            'Confirmed external revision changed before recovery',
+          )
+        return operation
+      }
+      this.admission.assertCurrent(token, current)
+      const links = [...candidate.body.matchAll(/\[\[([^\]]+)\]\]/g)].map(
+        (match) => match[1]!.split('|')[0]!,
+      )
+      if (
+        links.some(
+          (link) =>
+            !link.startsWith('projects/repo-' + candidate.repoId + '/') ||
+            !PageId.safeParse(link).success,
+        )
+      )
+        throw new LylflowError(
+          'CITATION',
+          'Wiki links must refer to the same project',
+        )
+      signal.throwIfAborted()
+      const metadata = {
+        id: candidate.pageId,
+        title: candidate.title,
+        digest: current.digest,
+        bytes: Buffer.byteLength(selectedText),
+        links,
+        generation:
+          (this.store.get('wiki-generations', candidate.pageId, z.number()) ??
+            0) + 1,
+      }
+      this.finishPending(candidate.pageId, {
+        metadata,
+        operationId,
+        requestDigest: digest(selectedText),
+        evaluated: token,
+      })
+      return {
+        kind: 'written' as const,
+        id: candidate.pageId,
+        digest: metadata.digest,
+        generation: metadata.generation,
+      }
+    })
   }
   /** Editor writes participate in the same revision serialization. */
   async write(id: string, title: string, body: string): Promise<string> {
@@ -525,9 +800,46 @@ export class Wiki {
             text: z.string(),
             operationId: z.string().optional(),
             requestDigest: z.string().optional(),
+            evaluated: AdmissionToken.optional(),
+            canonicalDigest: z.string().optional(),
           })
           .parse(row.value)
         const current = await this.read(row.id, true)
+        if (pending.evaluated) {
+          if (
+            !this.admission ||
+            pending.canonicalDigest !== pending.evaluated.candidateDigest
+          )
+            throw new LylflowError(
+              'EVALUATION_ADMISSION',
+              'Recovered intent has invalid evaluation metadata',
+            )
+          this.admission.assertReport(pending.evaluated)
+          const candidate = this.admission.store.candidate(
+            pending.evaluated.repoId,
+            pending.evaluated.candidateId,
+          )
+          const decoded = decode(pending.text)
+          if (
+            !candidate ||
+            digest(pending.text) !== pending.metadata.digest ||
+            decoded.title !== candidate.title ||
+            decoded.body !== candidate.body ||
+            candidateDigest(candidate) !== pending.evaluated.candidateDigest
+          )
+            throw new LylflowError(
+              'EVALUATION_ADMISSION',
+              'Recovered file content differs from its accepted candidate',
+            )
+        } else if (
+          this.admission &&
+          current?.digest !== pending.metadata.digest
+        ) {
+          throw new LylflowError(
+            'EVALUATION_LEGACY_PENDING',
+            'Unpublished legacy write requires operator inspection and evaluation',
+          )
+        }
         const repo = /repo-(\d+)\//.exec(row.id)![1]!
         if (this.catalog && (await this.catalog.resolve(repo)).version === 1) {
           cursor = row.id
@@ -562,8 +874,26 @@ export class Wiki {
                 state: 'pending',
                 expected: pending.expected ?? null,
                 inputDigest: pending.requestDigest,
+                ...(pending.evaluated
+                  ? {
+                      evaluated: pending.evaluated,
+                      taskId: pending.evaluated.taskId,
+                    }
+                  : {}),
               })
-              this.store.delete('vectors:' + repo, row.id)
+              if (pending.evaluated && !this.limits.exclusive)
+                holdPageRevision(this.store, {
+                  repoId: repo,
+                  pageId: row.id,
+                  allowedDigest: pending.evaluated.expectedDigest,
+                  allowedGeneration: pending.evaluated.expectedGeneration,
+                  operationId: candidateId,
+                  blockedDigest: pending.metadata.digest,
+                  reason:
+                    'Recovered external conflict requires evaluated selection.',
+                })
+              if (!pending.evaluated)
+                this.store.delete('vectors:' + repo, row.id)
               this.store.delete('wiki-index', row.id)
               this.store.delete('wiki-pending', row.id)
               if (current) {
@@ -577,7 +907,16 @@ export class Wiki {
                   generation,
                 })
                 this.store.put('wiki-generations', row.id, generation)
-                if (!row.id.includes('/rules/'))
+                if (
+                  !row.id.includes('/rules/') &&
+                  canIndexRevision(
+                    this.store,
+                    repo,
+                    row.id,
+                    current.digest,
+                    generation,
+                  )
+                )
                   this.store.put('wiki-index', row.id, {
                     repo,
                     id: row.id,
@@ -630,14 +969,32 @@ export class Wiki {
       metadata: z.infer<typeof Metadata>
       operationId?: string
       requestDigest?: string
+      evaluated?: AdmissionToken
     },
   ) {
     const repo = /repo-(\d+)\//.exec(id)![1]!
     this.store.transaction(() => {
+      if (pending.evaluated) {
+        if (!this.admission)
+          throw new LylflowError(
+            'EVALUATION_ADMISSION',
+            'Evaluation admission is unavailable during recovery',
+          )
+        this.admission.bind(pending.evaluated, pending.metadata)
+      }
       this.store.put('pages:' + repo, id, pending.metadata)
       this.store.put('wiki-generations', id, pending.metadata.generation)
       this.store.delete('vectors:' + repo, id)
-      if (!id.includes('/rules/'))
+      if (
+        !id.includes('/rules/') &&
+        canIndexRevision(
+          this.store,
+          repo,
+          id,
+          pending.metadata.digest,
+          pending.metadata.generation,
+        )
+      )
         this.store.put('wiki-index', id, {
           repo,
           id,
@@ -907,6 +1264,11 @@ export class Wiki {
       )
       if (!candidate || !candidate.id.startsWith('projects/repo-' + repo + '/'))
         throw new LylflowError('PROJECT', 'Unknown project conflict')
+      if (candidate.evaluated)
+        throw new LylflowError(
+          'EVALUATION_REQUIRED',
+          'Automatic conflict selections must be queued for independent evaluation',
+        )
       const requestDigest = digest(JSON.stringify([decision, expected]))
       if (candidate.state !== 'pending') {
         if (
@@ -1017,6 +1379,48 @@ export class Wiki {
     this.store.put('conflicts:' + repo, candidateId, { ...candidate, taskId })
   }
 
+  /** Finalize a durable evaluated selection without rewriting externally owned files.
+   * @param repo - Owning project identity.
+   * @param candidateId - Original provider conflict identity.
+   * @param result - Terminal evaluation outcome and report reference.
+   */
+  async finalizeEvaluatedConflict(
+    repo: string,
+    candidateId: string,
+    result: {
+      state: 'accepted' | 'quality_rejected' | 'operator_rejected'
+      reportId: string
+      operationId: string
+      digest?: string
+      generation?: number
+      reason?: string
+    },
+  ): Promise<void> {
+    const candidate = this.store.get('conflicts:' + repo, candidateId, Conflict)
+    if (!candidate || !candidate.id.startsWith('projects/repo-' + repo + '/'))
+      throw new LylflowError('PROJECT', 'Unknown project conflict')
+    if (
+      !['pending', 'evaluating'].includes(candidate.state) &&
+      candidate.operationId !== result.operationId
+    )
+      throw new LylflowError(
+        'STALE',
+        'Conflict was resolved by another operation',
+      )
+    this.store.put('conflicts:' + repo, candidateId, {
+      ...candidate,
+      state: result.state,
+      reportId: result.reportId,
+      operationId: result.operationId,
+      acceptedDigest: result.digest,
+      acceptedGeneration: result.generation,
+      reason: result.reason,
+    })
+    if (result.state !== 'accepted' && this.limits.exclusive)
+      await rm(candidate.path, { force: true })
+    this.store.delete('wiki-conflict-resume', candidateId)
+  }
+
   private recordDecision(repo: string, candidate: z.infer<typeof Conflict>) {
     this.store.transaction(() => {
       this.store.put('conflicts:' + repo, candidate.candidateId, candidate)
@@ -1046,6 +1450,10 @@ export class Wiki {
       const task = candidate?.taskId
         ? this.store.task(candidate.taskId)
         : undefined
+      if (candidate?.evaluated) {
+        this.store.delete('wiki-conflict-resume', row.id)
+        continue
+      }
       if (
         !candidate ||
         !task ||
@@ -1150,4 +1558,6 @@ const Conflict = z.object({
   reason: z.string().optional(),
   acceptedDigest: z.string().optional(),
   acceptedGeneration: z.number().optional(),
+  evaluated: AdmissionToken.optional(),
+  reportId: z.string().optional(),
 })

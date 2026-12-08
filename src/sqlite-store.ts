@@ -3,8 +3,10 @@ import { DatabaseSync, backup } from 'node:sqlite'
 import { mkdirSync, existsSync, renameSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { z } from 'zod'
-import { Task } from './store.ts'
+import { Task, State } from './store.ts'
 import { LylflowError } from './error.ts'
+/** Monotonic plugin database generation; earlier runtimes reject newer records. */
+export const SCHEMA_VERSION = 4
 
 export class SqliteStore {
   private readonly db: DatabaseSync
@@ -23,7 +25,7 @@ export class SqliteStore {
     const version = Number(
       this.db.prepare('PRAGMA user_version').get()?.user_version,
     )
-    if (version > 3) {
+    if (version > SCHEMA_VERSION) {
       this.db.close()
       throw new LylflowError(
         'VERSION',
@@ -31,7 +33,7 @@ export class SqliteStore {
       )
     }
     try {
-      if ((version === 1 || version === 2) && path !== ':memory:') {
+      if (version >= 1 && version < SCHEMA_VERSION && path !== ':memory:') {
         const backup = path + '.v' + version + '-backup.sqlite'
         if (!existsSync(backup)) {
           const temporary = backup + '.' + crypto.randomUUID() + '.tmp'
@@ -66,7 +68,8 @@ export class SqliteStore {
       CREATE TABLE IF NOT EXISTS records (collection TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY(collection,id)) STRICT;
       CREATE TABLE IF NOT EXISTS active_imports (repo TEXT PRIMARY KEY, id TEXT NOT NULL) STRICT;
       CREATE INDEX IF NOT EXISTS runnable_tasks ON records(json_extract(value,'$.nextAt'),id) WHERE collection='tasks' AND json_extract(value,'$.state') NOT IN ('completed','blocked','cancelled');
-      PRAGMA user_version=3;
+      CREATE INDEX IF NOT EXISTS project_task_states ON records(json_extract(value,'$.target.repoId'),json_extract(value,'$.state')) WHERE collection='tasks';
+      PRAGMA user_version=${SCHEMA_VERSION};
       DELETE FROM records WHERE collection='wiki-snapshot-refs' AND id IN (SELECT id FROM records WHERE collection='tasks' AND json_extract(value,'$.state') IN ('completed','cancelled'));
     `)
   }
@@ -131,6 +134,21 @@ export class SqliteStore {
   }
   task(id: string): Task | undefined {
     return this.get('tasks', id, Task)
+  }
+  /** Count project tasks without loading requirement bodies or depending on pagination.
+   * @param repoId Configured repository identity.
+   * @returns Durable task-state counts for that project only.
+   */
+  taskStateCounts(repoId: string): { state: State; count: number }[] {
+    return this.db
+      .prepare(
+        "SELECT json_extract(value,'$.state') AS state,count(*) AS count FROM records WHERE collection='tasks' AND json_extract(value,'$.target.repoId')=? GROUP BY state",
+      )
+      .all(repoId)
+      .map((row) => ({
+        state: State.parse(row.state),
+        count: Number(row.count),
+      }))
   }
   activeWikiTasks(): number {
     return Number(

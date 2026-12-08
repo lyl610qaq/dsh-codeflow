@@ -11,6 +11,7 @@ import {
 export interface CollectedSources {
   manifest: KnowledgeManifest
   commit: string
+  manifestSource?: {path:string;text:string}
   files: { ref: SourceRef; text: string }[]
 }
 export async function collectSources(
@@ -67,7 +68,8 @@ export async function collectSources(
       )
     return text
   }
-  const manifest = KnowledgeManifest.parse(JSON.parse(await read(manifestPath)))
+  const manifestText=await read(manifestPath)
+  const manifest = KnowledgeManifest.parse(JSON.parse(manifestText))
   if (manifest.repoId !== repoId)
     throw new LylflowError(
       'WIKI_PROJECT_MISMATCH',
@@ -106,5 +108,5 @@ export async function collectSources(
       }),
     })
   }
-  return { manifest, commit, files }
+  return { manifest, commit, files,manifestSource:{path:manifestPath,text:manifestText} }
 }

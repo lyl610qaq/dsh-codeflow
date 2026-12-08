@@ -1,0 +1,92 @@
+[
+  {
+    "id": "content-with-low-process",
+    "source": "Writes persist before acknowledgement. Readers observe committed data.",
+    "candidate": "Writes persist before acknowledgement. Readers observe committed data.",
+    "previous": null,
+    "scores": {
+      "resultQuality": 90,
+      "sourceCredibility": 90,
+      "completeness": 80,
+      "consistency": 90,
+      "retrievalQuality": 20
+    },
+    "toolJudgment": "incorrect",
+    "expectedDecision": "accepted_with_annotations",
+    "expectedReasons": [],
+    "referenceSets": {
+      "actual": ["a", "a", "b"],
+      "expected": ["a", "c"],
+      "precision": 0.5,
+      "recall": 0.5
+    }
+  },
+  {
+    "id": "unsupported-result",
+    "source": "Writes persist before acknowledgement.",
+    "candidate": "Acknowledgement occurs before storage completes.",
+    "previous": null,
+    "scores": {
+      "resultQuality": 89,
+      "sourceCredibility": 90,
+      "completeness": 80,
+      "consistency": 90,
+      "retrievalQuality": 100
+    },
+    "toolJudgment": "correct",
+    "expectedDecision": "rejected",
+    "expectedReasons": ["resultQuality"],
+    "referenceSets": null
+  },
+  {
+    "id": "unsupported-source",
+    "source": "The storage implementation was not inspected.",
+    "candidate": "All writes are guaranteed durable.",
+    "previous": null,
+    "scores": {
+      "resultQuality": 90,
+      "sourceCredibility": 89,
+      "completeness": 80,
+      "consistency": 90,
+      "retrievalQuality": 100
+    },
+    "toolJudgment": "correct",
+    "expectedDecision": "rejected",
+    "expectedReasons": ["sourceCredibility"],
+    "referenceSets": null
+  },
+  {
+    "id": "missing-prerequisite",
+    "source": "Configure the storage path and start the writer before accepting requests.",
+    "candidate": "Accept requests immediately.",
+    "previous": null,
+    "scores": {
+      "resultQuality": 90,
+      "sourceCredibility": 90,
+      "completeness": 79,
+      "consistency": 90,
+      "retrievalQuality": 100
+    },
+    "toolJudgment": "correct",
+    "expectedDecision": "rejected",
+    "expectedReasons": ["completeness"],
+    "referenceSets": null
+  },
+  {
+    "id": "unexplained-conflict",
+    "source": "Persistent storage is required for acknowledgements.",
+    "candidate": "Persistent storage is optional for acknowledgements.",
+    "previous": "Persistent storage is required for acknowledgements.",
+    "scores": {
+      "resultQuality": 90,
+      "sourceCredibility": 90,
+      "completeness": 80,
+      "consistency": 89,
+      "retrievalQuality": 100
+    },
+    "toolJudgment": "correct",
+    "expectedDecision": "rejected",
+    "expectedReasons": ["consistency"],
+    "referenceSets": null
+  }
+]

@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 建立可恢复的候选、证据和报告存储，并提供可回滚的数据库 v3 升级。
+**Goal:** 建立可恢复的候选、证据和报告存储，并提供可回滚的数据库 v4 升级。
 
 **Architecture:** 沿用总计划的“规则计算 + 独立 Judge + Host 入库判定”架构。本分计划只负责下面界定的模块，消费前置分计划的公开接口；共享契约以其所属分计划为准。
 
@@ -15,7 +15,7 @@
 - [总计划的 Global Constraints](../2026-12-03-agent-as-judge.md#global-constraints) 全部适用，版本、预算和范围以总计划为唯一维护位置；本分计划不引入覆盖值。
 - 结果/来源/完整度/一致性门槛分别为 90/90/80/90；工具与召回提醒线为 80，仅标注；差异度不设入库门槛。
 - 使用隔离工作区；模型与嵌入不占项目写锁；正文或策略改变不得复用失效报告；原始 raw 不删除。
-- 当前状态：待执行。下面复用原计划中的操作、接口和测试要求，不能把文档编写或提交视为功能完成。
+- 当前状态：已实现；实际检查、恢复验收及外部验证缺口见 [验证记录](../../../verification/agent-as-judge.md)。以下步骤保留为复现清单，集成提交见总计划。
 
 ## Review Focus
 
@@ -26,11 +26,13 @@
 
 **前置分计划：** [分计划 01](01-policy-and-rules.md)
 
-**产出契约：** EvaluationStore、分块记录协议、v2 备份与 v3 数据库。
+**产出契约：** EvaluationStore、分块记录协议、v1/v2/v3 原版本备份与 v4 数据库。
 
 **完成标准：** 重启后报告完整；拒绝清除候选全文但保留 raw；升级备份有效且失败不推进版本。
 
 以下详细步骤是本任务的唯一执行清单。总计划只追踪任务级状态，不复制步骤；接口变动须同时更新依赖此接口的分计划。
+
+实际实施基线：已发布数据库为 v3，目标为 v4；按原版本分别验证和保留备份，详见 [升级指南](../../../upgrade-guide/agent-as-judge/guide.md)。
 
 ## Task 2 — 持久候选、证据和报告，并升级数据库
 
@@ -42,9 +44,9 @@
 
 - [ ] **1. 写失败测试。** 使用真实临时 SQLite：两个任务对同页生成不同 candidateId/reportId；重开后报告保持；不同 repoId 读同 ID 得 undefined；分块中缺块/错摘要报错。拒绝后 `expect(store.candidate(repo, id)).toBeUndefined()`、`expect(store.report(repo, reportId)?.decision.kind).toBe('rejected')`，候选及输入中候选全文块均清除，原始 raw 文件未动。所有记录 `bytes <= maxRecordBytes`。
 - [ ] **2. 验证 RED。** `pnpm exec vitest run tests/evaluation-store.spec.ts tests/wiki-schema.spec.ts`。
-- [ ] **3. 实现存储及升级。** SQLite user_version 从 2 提到 3；v2 升级前创建 `<db>.v2-backup.sqlite` 并 quick_check、核对版本，v1 路径先按既有规则保留 v1 备份再升级。数据库和 `config.v2-backup.json` 均在现有根锁取得后处理；备份失败不启动新 writer。保留所有旧 records/任务/旧 pending 意图，不直接删除或给旧缓存补造分数。空库直接 v3，未来版本拒绝。分块键包含 manifest 身份，清理操作幂等，拒绝报告只保存受限证据摘录。
-- [ ] **4. 验证 GREEN。** 重跑两组测试与 `pnpm run typecheck`；测试 v1/v2 数据不丢、v2 备份可由旧 reader 打开、未来版本拒绝、备份失败原版本不变。升级指南记录停止旧 Host、备份、配置默认门槛及恢复备份回滚。
-- [ ] **5. 提交。** `git commit -m "feat: persist evaluation evidence and migrate storage to v3"`。
+- [ ] **3. 实现存储及升级。** SQLite user_version 从 3 提到 4；v3 升级前创建 `<db>.v3-backup.sqlite` 并 quick_check、核对版本，v1 路径先按既有规则保留 v1 备份再升级。数据库和 `config.v3-backup.json` 均在现有根锁取得后处理；备份失败不启动新 writer。保留所有旧 records/任务/旧 pending 意图，不直接删除或给旧缓存补造分数。空库直接 v4，未来版本拒绝。分块键包含 manifest 身份，清理操作幂等，拒绝报告只保存受限证据摘录。
+- [ ] **4. 验证 GREEN。** 重跑两组测试与 `pnpm run typecheck`；测试 v1/v2/v3 数据不丢、v3 备份可由旧 reader 打开、未来版本拒绝、备份失败原版本不变。升级指南记录停止旧 Host、备份、配置默认门槛及恢复备份回滚。
+- [ ] **5. 提交。** `git commit -m "feat: persist evaluation evidence and migrate storage to v4"`。
 
 ## 回填与后续
 

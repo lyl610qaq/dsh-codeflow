@@ -6,4 +6,8 @@ Each editor sends its observed revision and a stable operation ID. Project reque
 
 The upstream build script is patched to normalize CRLF source to LF before generation. Verification uses this canonical representation so Windows Git settings do not change the generated program. The client patch also adds pagination, conflict decisions, project initialization, cancellation cleanup and a narrow-panel layout. The upstream Host is never mounted.
 
+The existing Wiki page and Distill task views display seven-dimension evaluation summaries, candidate rejection and process warnings. Report details load by project and report identity; switching projects aborts pending reads and hides the previous report. Missing measured Precision/Recall stays blank. Scores, reasons, findings and evidence identifiers render as text. Automatic conflict decisions show their queued state, then poll at the Host-configured interval and refresh after completion. Chinese and English copy belongs to the dependency's registered dictionaries.
+
 The Git whitespace exception applies only to patch files: unified-diff context represents an empty source line as one space. Ordinary source retains the default whitespace checks.
+
+Queue rows honor the Host retryability flag; legacy hosts retain the upstream action fallback. The Host supplies project-wide counts independently of the current task page.

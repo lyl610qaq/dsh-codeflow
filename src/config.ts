@@ -1,6 +1,7 @@
 /** Deployment-owned repository routing, checks and resource limits. */
 import { z } from 'zod'
 import { Target } from './store.ts'
+import { EvaluationPolicy } from './evaluation/policy.ts'
 const positive = z.number().int().positive()
 const CheckProfile = z.object({
   prepare: z.array(z.string().min(1)).min(1).optional(),
@@ -22,6 +23,16 @@ export const ConfigSchema = z
           checks: CheckProfile,
           documents: z.array(z.string()).default(['README.md']),
           knowledgeManifest: z.string().min(1).optional(),
+          retrievalReferenceFile: z
+            .string()
+            .min(1)
+            .refine(
+              (value) =>
+                !/^[a-z][a-z\d+.-]*:/i.test(value) ||
+                /^[a-z]:[\\/]/i.test(value),
+              'retrievalReferenceFile must be a local deployment file',
+            )
+            .optional(),
         }),
       )
       .min(1),
@@ -78,6 +89,7 @@ export const ConfigSchema = z
     agentPreset: z.string().min(1),
     implementationTools: z.array(z.string().min(1)).min(1),
     exclusiveWiki: z.boolean().default(false),
+    evaluation: EvaluationPolicy.prefault({}),
     wikiDisclosure: z
       .object({
         overviewBytes: positive.default(6000),
@@ -120,6 +132,11 @@ export const ConfigSchema = z
       .prefault({}),
   })
   .superRefine((config, context) => {
+    if (config.evaluation.reportBytes > config.limits.maxRecordBytes)
+      context.addIssue({
+        code: 'custom',
+        message: 'maxRecordBytes must fit evaluation.reportBytes',
+      })
     if (config.wikiWeb.access === 'local-owner' && !config.wikiWeb.singleOwner)
       context.addIssue({
         code: 'custom',

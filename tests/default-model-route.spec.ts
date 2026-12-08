@@ -14,13 +14,15 @@ import { WikiIndex } from '../src/wiki/vector-index.ts'
 import { GitHubApi } from '../src/github/api.ts'
 import { createStages } from '../src/stages.ts'
 import { digest } from '../src/ids.ts'
+import { judgeResponse } from './fixtures/evaluation-response.mjs'
 
 test('background Wiki compilation inherits the deployment model without an agent-created override', async () => {
   const root = await mkdtemp(join(tmpdir(), 'lylflow-default-model-'))
   await writeFile(join(root, 'README.md'), '# Fixture conventions\n')
-  const { ctx, requests } = await createLoopHost(root, async () => ({
-    summary: 'Compiled source',
-  }))
+  const { ctx, requests } = await createLoopHost(root, async (options) => {
+    const assessment = judgeResponse(options)
+    return assessment ?? { summary: 'Compiled source' }
+  })
   const store = new SqliteStore(':memory:')
   const config = ConfigSchema.parse({
     ...example,
@@ -72,7 +74,12 @@ test('background Wiki compilation inherits the deployment model without an agent
         )
       ).kind,
     ).toBe('advance')
-    expect(requests).toHaveLength(1)
+    expect(requests).toHaveLength(2)
+    expect(
+      requests.every(
+        (request: { model: string }) => request.model === 'fixture',
+      ),
+    ).toBe(true)
     const page = wiki.listPage('44', '', 2).items[0]!
     expect((await wiki.read(page.id))?.body).toContain('Compiled source')
   } finally {

@@ -36,7 +36,7 @@
 | 文件 | 责任 | 任务 |
 | --- | --- | --- |
 | `src/evaluation/types.ts`、`policy.ts`、`rules.ts` | 协议、默认值、确定性指标和判定 | 1 |
-| `src/evaluation/store.ts`、`src/sqlite-store.ts` | 分块证据、候选终态、报告索引、数据库 v3 | 2 |
+| `src/evaluation/store.ts`、`src/sqlite-store.ts` | 分块证据、候选终态、报告索引、数据库 v4 | 2 |
 | `src/evaluation/trace.ts`、`dsh-trace.ts` | 轨迹规范化、脱敏、实际 DSH 适配 | 3 |
 | `src/evaluation/retrieval.ts`、`src/wiki/vector-index.ts` | 检索快照与参考指标 | 4 |
 | `src/evaluation/input.ts`、`rubric.ts`、`judge.ts`、`service.ts` | 输入边界、提示量表、只读 Judge、持久评测 | 5 |
@@ -50,7 +50,7 @@
 
 ## 总分计划的使用方式
 
-本次整理形成 **1 份总计划 + 10 份分计划**。总计划维护目标、全局约束、依赖、里程碑与总体验收；每份分计划维护一个可独立验证和提交的任务。原计划的 56 个实施步骤全部迁入对应分计划，未改成已完成。
+本次整理形成 **1 份总计划 + 10 份分计划**。总计划维护目标、全局约束、依赖、里程碑与总体验收；每份分计划维护一个可独立验证和提交的任务。执行清单保留在对应分计划；实际验证与环境缺口统一记录在 [验证记录](../../verification/agent-as-judge.md)。
 
 阅读顺序为设计基线 → 总计划 → 当前分计划 → 其依赖分计划的 Interfaces。先完成前置契约与验证，再执行后续任务；这是同一功能的分步实现，不是十个可单独发布的产品。
 
@@ -60,22 +60,22 @@
 
 | 编号 | 分计划 | 前置编号 | 主要产出 | 状态 |
 | --- | --- | --- | --- | --- |
-| 01 | [固定评分协议、配置和确定性判定](2026-12-03-agent-as-judge/01-policy-and-rules.md) | 无 | Zod 类型、EvaluationPolicy、确定性规则、makeEvaluationFixture | 待执行 |
-| 02 | [持久候选、证据和报告，并升级数据库](2026-12-03-agent-as-judge/02-storage-and-migration.md) | 1 | EvaluationStore、分块记录协议、v2 备份与 v3 数据库 | 待执行 |
-| 03 | [采集真实工具轨迹与覆盖信息](2026-12-03-agent-as-judge/03-tool-traces.md) | 1、2 | TraceScope、ToolTraceEvent、recordTrace、attachDshTrace、runChild 采集入口 | 待执行 |
-| 04 | [固定实际检索快照与参考集指标](2026-12-03-agent-as-judge/04-retrieval-evidence.md) | 1、2、3 | searchWithSnapshot、RetrievalSnapshot、参考集读取与 measureRetrieval | 待执行 |
-| 05 | [构建完整证据输入并运行独立 Judge](2026-12-03-agent-as-judge/05-judge-service.md) | 1、2、3、4 | buildEvaluationInput、版本化量表、JudgePort、EvaluationService | 待执行 |
-| 06 | [提交前授权及页面版本报告绑定](2026-12-03-agent-as-judge/06-admission-and-recovery.md) | 1、2、5 | EvaluationAdmission、AdmissionToken、writeEvaluated、版本报告绑定 | 待执行 |
-| 07 | [接入自动知识流程、淘汰终态与逐页游标](2026-12-03-agent-as-judge/07-workflow-and-rejection.md) | 3、4、5、6 | compileWikiPage、KnowledgeResult、knowledgeSummary、importProgress、evaluationRetry | 待执行 |
-| 08 | [冲突决议重评与外部版本索引隔离](2026-12-03-agent-as-judge/08-conflicts-and-indexing.md) | 4、6、7 | queueEvaluatedResolution、createConflictEvaluator、PageEligibility、canIndexRevision | 待执行 |
-| 09 | [项目报告 API 与现有页面/任务标注](2026-12-03-agent-as-judge/09-reports-and-annotations.md) | 2、7、8 | 报告列表/详情 API、EvaluationSummary、页面与队列响应、固定客户端补丁 | 待执行 |
-| 10 | [贯通恢复验收、部署说明与最终检查](2026-12-03-agent-as-judge/10-end-to-end-and-rollout.md) | 1、2、3、4、5、6、7、8、9 | 真实运行时离线验收、最终检查记录、README 与升级指南 | 待执行 |
+| 01 | [固定评分协议、配置和确定性判定](2026-12-03-agent-as-judge/01-policy-and-rules.md) | 无 | Zod 类型、EvaluationPolicy、确定性规则、makeEvaluationFixture | 已实现；本地验收见验证记录 |
+| 02 | [持久候选、证据和报告，并升级数据库](2026-12-03-agent-as-judge/02-storage-and-migration.md) | 1 | EvaluationStore、分块记录协议、v1/v2/v3 原版本备份与 v4 数据库 | 已实现；本地验收见验证记录 |
+| 03 | [采集真实工具轨迹与覆盖信息](2026-12-03-agent-as-judge/03-tool-traces.md) | 1、2 | TraceScope、ToolTraceEvent、recordTrace、attachDshTrace、runChild 采集入口 | 已实现；本地验收见验证记录 |
+| 04 | [固定实际检索快照与参考集指标](2026-12-03-agent-as-judge/04-retrieval-evidence.md) | 1、2、3 | searchWithSnapshot、RetrievalSnapshot、参考集读取与 measureRetrieval | 已实现；本地验收见验证记录 |
+| 05 | [构建完整证据输入并运行独立 Judge](2026-12-03-agent-as-judge/05-judge-service.md) | 1、2、3、4 | buildEvaluationInput、版本化量表、JudgePort、EvaluationService | 已实现；本地验收见验证记录 |
+| 06 | [提交前授权及页面版本报告绑定](2026-12-03-agent-as-judge/06-admission-and-recovery.md) | 1、2、5 | EvaluationAdmission、AdmissionToken、writeEvaluated、版本报告绑定 | 已实现；本地验收见验证记录 |
+| 07 | [接入自动知识流程、淘汰终态与逐页游标](2026-12-03-agent-as-judge/07-workflow-and-rejection.md) | 3、4、5、6 | compileWikiPage、KnowledgeResult、knowledgeSummary、importProgress、evaluationRetry | 已实现；本地验收见验证记录 |
+| 08 | [冲突决议重评与外部版本索引隔离](2026-12-03-agent-as-judge/08-conflicts-and-indexing.md) | 4、6、7 | queueEvaluatedResolution、createConflictEvaluator、PageEligibility、canIndexRevision | 已实现；本地验收见验证记录 |
+| 09 | [项目报告 API 与现有页面/任务标注](2026-12-03-agent-as-judge/09-reports-and-annotations.md) | 2、7、8 | 报告列表/详情 API、EvaluationSummary、页面与队列响应、固定客户端补丁 | 已实现；本地验收见验证记录 |
+| 10 | [贯通恢复验收、部署说明与最终检查](2026-12-03-agent-as-judge/10-end-to-end-and-rollout.md) | 1、2、3、4、5、6、7、8、9 | 真实运行时离线验收、最终检查记录、README 与升级指南 | 已实现；本地验收见验证记录 |
 
 ## 里程碑与准入标准
 
 | 里程碑 | 分计划 | 可核验成果 | 进入下一阶段前的要求 |
 | --- | --- | --- | --- |
-| M1：评测基础 | 01–02 | 七维协议、门槛规则、候选/报告存储、v3 升级 | 分数边界、项目隔离、分块恢复、备份回滚测试通过 |
+| M1：评测基础 | 01–02 | 七维协议、门槛规则、候选/报告存储、v4 升级 | 分数边界、项目隔离、分块恢复、备份回滚测试通过 |
 | M2：证据与 Judge | 03–05 | 真实工具事实、实际检索快照、独立 Judge 和报告 | 覆盖率如实报告、无参考集不伪造召回率、只读隔离、错误分类与幂等验证通过 |
 | M3：入库闭环 | 06–08 | 版本授权、淘汰终态、初始化游标、冲突重评、索引资格 | 低过程分能入库、低内容分不能入库、重启/竞争/外部保存不能绕过门槛 |
 | M4：可见与交付 | 09–10 | 七维标注、报告接口、端到端和部署记录 | 固定客户端可再生、完整本地检查通过、外部验证缺口明确记录 |
@@ -99,7 +99,7 @@
 
 ## 实施前置与已知环境限制
 
-当前 package.json 的 DSH 开发依赖指向 `../../dsh-multiagent/deepseek-harness`，此前检查该目标不存在。实施时先确认目标 checkout 与所需版本、Node/pnpm 和依赖安装情况；未恢复依赖前，只能完成不依赖运行时的工作，不能把依赖加载失败当作测试 RED 或 GREEN。
+开发依赖链接相邻 `../../dsh-multiagent/deepseek-harness` checkout，已安装并用于真实 AgentLoop 离线测试。既有数据库已是 v3，本轮迁移顺延至 v4；已发布的 v1/v2/v3 原版本备份保持独立。
 
 DSH 工具生命周期接口由分计划 03 对实际安装类型/源码及真实 AgentLoop 核对；不预先虚构事件名。真实模型、嵌入、GitHub 与桌面 UI 验证使用具备凭据的隔离环境，缺失时在分计划 10 的验证记录标为未完成，模型桩通过不代表评分质量已校准。
 
@@ -108,20 +108,22 @@ DSH 工具生命周期接口由分计划 03 对实际安装类型/源码及真�
 - 逐份完成分计划中的失败用例、实现、通过验证及限定文件提交，再回填本文件任务级状态。
 - 每份分计划中的 Interfaces 是该模块契约的唯一维护位置。变更接口时同步修改直接依赖者及相关测试，不能让总分计划描述不同的签名或阈值。
 - 总体完成必须同时满足 M1–M4；单个任务通过不宣称全部功能已完成，也不自动部署。
-- 代码任务完成后按实际选择的执行工作流做整体独立审阅与分支集成。本轮授权范围为编写并提交计划，业务实现状态保持待执行。
+- 代码任务完成后按实际选择的执行工作流做整体独立审阅与分支集成。本轮实施范围为 Lylflow 插件，代码位于 `codex/agent-as-judge` 隔离工作树；不自动更新正在监听 Issue 的部署。
 
 ## 总计划进度
 
-- [ ] 分计划 01：[固定评分协议、配置和确定性判定](2026-12-03-agent-as-judge/01-policy-and-rules.md)。提交：未实施；验证：未执行。
-- [ ] 分计划 02：[持久候选、证据和报告，并升级数据库](2026-12-03-agent-as-judge/02-storage-and-migration.md)。提交：未实施；验证：未执行。
-- [ ] 分计划 03：[采集真实工具轨迹与覆盖信息](2026-12-03-agent-as-judge/03-tool-traces.md)。提交：未实施；验证：未执行。
-- [ ] 分计划 04：[固定实际检索快照与参考集指标](2026-12-03-agent-as-judge/04-retrieval-evidence.md)。提交：未实施；验证：未执行。
-- [ ] 分计划 05：[构建完整证据输入并运行独立 Judge](2026-12-03-agent-as-judge/05-judge-service.md)。提交：未实施；验证：未执行。
-- [ ] 分计划 06：[提交前授权及页面版本报告绑定](2026-12-03-agent-as-judge/06-admission-and-recovery.md)。提交：未实施；验证：未执行。
-- [ ] 分计划 07：[接入自动知识流程、淘汰终态与逐页游标](2026-12-03-agent-as-judge/07-workflow-and-rejection.md)。提交：未实施；验证：未执行。
-- [ ] 分计划 08：[冲突决议重评与外部版本索引隔离](2026-12-03-agent-as-judge/08-conflicts-and-indexing.md)。提交：未实施；验证：未执行。
-- [ ] 分计划 09：[项目报告 API 与现有页面/任务标注](2026-12-03-agent-as-judge/09-reports-and-annotations.md)。提交：未实施；验证：未执行。
-- [ ] 分计划 10：[贯通恢复验收、部署说明与最终检查](2026-12-03-agent-as-judge/10-end-to-end-and-rollout.md)。提交：未实施；验证：未执行。
+2026-12-08：01–09 已贯通；插件 `pnpm run typecheck`、`pnpm test`（69 文件 / 213 测试）、`pnpm run check:kb-client` 已通过。临时 Web profile 已检查七维、报告展开、项目切换和淘汰任务，10 的本地交付记录已补齐；真实模型校准与历史运行时验证单独列为外部验证缺口。
+
+- [x] 分计划 01：[固定评分协议、配置和确定性判定](2026-12-03-agent-as-judge/01-policy-and-rules.md)。提交：随本轮集成变更；验证：见 [验证记录](../../verification/agent-as-judge.md)。
+- [x] 分计划 02：[持久候选、证据和报告，并升级数据库](2026-12-03-agent-as-judge/02-storage-and-migration.md)。提交：随本轮集成变更；验证：见 [验证记录](../../verification/agent-as-judge.md)。
+- [x] 分计划 03：[采集真实工具轨迹与覆盖信息](2026-12-03-agent-as-judge/03-tool-traces.md)。提交：随本轮集成变更；验证：见 [验证记录](../../verification/agent-as-judge.md)。
+- [x] 分计划 04：[固定实际检索快照与参考集指标](2026-12-03-agent-as-judge/04-retrieval-evidence.md)。提交：随本轮集成变更；验证：见 [验证记录](../../verification/agent-as-judge.md)。
+- [x] 分计划 05：[构建完整证据输入并运行独立 Judge](2026-12-03-agent-as-judge/05-judge-service.md)。提交：随本轮集成变更；验证：见 [验证记录](../../verification/agent-as-judge.md)。
+- [x] 分计划 06：[提交前授权及页面版本报告绑定](2026-12-03-agent-as-judge/06-admission-and-recovery.md)。提交：随本轮集成变更；验证：见 [验证记录](../../verification/agent-as-judge.md)。
+- [x] 分计划 07：[接入自动知识流程、淘汰终态与逐页游标](2026-12-03-agent-as-judge/07-workflow-and-rejection.md)。提交：随本轮集成变更；验证：见 [验证记录](../../verification/agent-as-judge.md)。
+- [x] 分计划 08：[冲突决议重评与外部版本索引隔离](2026-12-03-agent-as-judge/08-conflicts-and-indexing.md)。提交：随本轮集成变更；验证：见 [验证记录](../../verification/agent-as-judge.md)。
+- [x] 分计划 09：[项目报告 API 与现有页面/任务标注](2026-12-03-agent-as-judge/09-reports-and-annotations.md)。提交：随本轮集成变更；验证：见 [验证记录](../../verification/agent-as-judge.md)。
+- [x] 分计划 10：[贯通恢复验收、部署说明与最终检查](2026-12-03-agent-as-judge/10-end-to-end-and-rollout.md)。提交：随本轮集成变更；验证：见 [验证记录](../../verification/agent-as-judge.md)。
 
 ## 计划文档验证记录
 

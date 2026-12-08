@@ -1,0 +1,64 @@
+# Agent as a Judge verification
+
+## Runtime tool evidence
+
+The tool observer uses the installed DSH public lifecycle declarations in `@deepseek-ai/dsh-tools/lib/types/events.d.ts`: `tools/pre-execute` carries `ToolExecution.callId`, `name`, parsed `arguments` and the owning `agent`; `tools/result` carries the frozen final `ToolExecutionResult`. The pre-execute observer always delegates with `next()`. These hooks observe inherited tools as well as locally registered repository tools. The Session append feed supplies direct model calls skipped before tool dispatch. It carries raw JSON in `tool/call.data.arguments` and uses `tool/result.data.message.toolCallId` to identify a returned outcome. The same call observed through both feeds has one durable record.
+
+The linked checkout declares DSH `0.2.3-alpha.4`. The final build and real AgentLoop/Web checks use that runtime with Cordis `4.2.0-alpha.3`; package compatibility now includes these exact versions. Earlier declared runtimes were not rerun for the new Judge flow. The deterministic fixture mounts production AgentLoop, in-process Subagent activations, Tools and JSONL Session persistence. Its model adapter chooses tool calls without a network model. Node `24.22.3` and pnpm `12.23.0` were used.
+
+`runChild` attaches collection before activation and detaches only after activation disposal settles. The collector filters the exact child Session, excludes the structured output tool and all Judge scopes, and marks interrupted running calls as unknown. Tool failure is an observed outcome, not a judgment that the tool was used incorrectly. Evidence persistence errors are contained and reduce coverage.
+
+Parameters with credential keys are redacted before SQLite writes. Untrusted free text, including commands and tool text output, is retained as a SHA-256 digest and byte count. Only bounded path, working-directory and page-ID strings without recognized credential markers retain text. Object nesting and field counts are capped to contain hostile JSON. The task-wide call and encoded-call byte budgets span attempts; truncation, dropped starts and missing outcomes are explicit. Dropped starts count observed start notifications once capacity is exhausted; they are a coverage indicator rather than a semantic call denominator.
+
+Executed verification: `pnpm run build`; `pnpm exec vitest run tests/evaluation-trace.spec.ts tests/agent-loop-prompt.spec.ts tests/repository-tools.spec.ts` passed three files and nine tests. Coverage includes inherited `fixture_edit`, scoped repository reads, actual failure, cancellation, credential removal from the database, per-task limits across attempts, duplicate capture and post-disposal isolation. These fixtures verify capture and workflow behavior. They do not calibrate a real Judge model's scoring quality.
+
+## Retrieval evidence
+
+`WikiIndex.searchWithSnapshot` collects ranked revision identities during the original paged vector scan, then records the exact excerpts returned to its caller. UTF-8 limits include the JSON array delimiters and escaped metadata; clipping never leaves a dangling high surrogate. Page digest, generation and embedding model are checked again before returning a hit. Pending or rejected external revisions are excluded before embedding, vector commit and recall. Disclosure reads capture their actual returned lines and serialized metadata together with the pinned snapshot ID, full page digest and source commit; no query is replayed for evaluation.
+
+Reference files are bounded before JSON parsing and validated for the configured repository. Precision and Recall require a complete nonempty reference with matching repository, query digest, snapshot digest and baseline. Distinct injected page IDs are compared as sets. An empty return has no Precision and zero Recall; missing or mismatched references leave both rates null. Retrieval records span attempts within task-wide count and byte limits and survive SQLite reopen through digest-checked chunks.
+
+Executed verification: `pnpm exec vitest run tests/evaluation-retrieval.spec.ts tests/vector-index.spec.ts tests/agent-loop-prompt.spec.ts` passed three files and eleven tests before the additional external-hold regression was added. The focused external-hold vector test passed with the API tests. `pnpm run typecheck` passed after the retrieval implementation.
+
+## Existing page and task views
+
+Report list cursors bind their project and optional task filter, advancing across scanned records even when a page contains no matching task. Report details use project-scoped storage and return neither candidate bodies nor raw tool traces. Current page summaries require the exact file digest and provider generation. A manual replacement is unassessed; external pending and rejected revisions retain distinct states. Automatic conflict selections return HTTP 202 and queue their original task; replay keeps its submission identity. Independent manual conflict operations retain their existing behavior.
+
+The patched dependency displays seven dimensions in existing Wiki and Distill views. Missing data and inapplicable dimensions have separate labels; null measured Recall stays blank. Report reasons and findings render as plain text. Switching projects aborts old requests, checks response identities and hides stale report data. Pending conflict decisions use the Host-configured polling interval and refresh on completion; component cleanup aborts requests and clears timers.
+
+Executed verification: `pnpm exec vitest run tests/evaluation-api.spec.ts tests/evaluation-client.spec.ts tests/kb-api.spec.ts tests/kb-client.spec.ts tests/kb-queue-client.spec.ts` passed five files and nine tests, including a real HTTP API fixture and jsdom components from the installed patched dependency. `pnpm run build` and `pnpm run check:kb-client` passed and the latter printed `Patched source, upstream bundle and Lylflow bundle match`. The assembled Web checks below supplement the HTTP/jsdom tests.
+
+## Admission, recovery and rejection
+
+The SQLite migration advances the released v3 database to v4 and preserves version-specific v1/v2/v3 backups. Real temporary databases cover chunked evidence reopening, missing chunks, project/task isolation, rejected candidate cleanup and invalid-backup failure before version change. A separate local rollback smoke used the original v3 `SqliteStore`: it refused a v4 database and reopened the restored v3 backup with raw content intact.
+
+The service fixes model identity, validates structured output and evidence IDs, computes source integrity, line differences and per-call metrics, then records a content-only decision. Model-selected aggregate tool scores cannot replace the measured ratio. Input overflow never truncates core content; optional process excerpts may be omitted with explicit partial coverage and retained durable captures. Missing references produce no measured Precision/Recall. Candidate-only source footers do not count as substantive knowledge.
+
+Admission tests exercise modified content, current policy, exact file digest/generation, manual edits, low-level token misuse and interrupted writes. Automatic bodies preserve leading indentation and trailing Markdown whitespace through exact encoding. Recovery verifies accepted content against the pending file and atomically binds the resulting revision; changed pending text cannot inherit approval.
+
+Real child Sessions exercise the four separate content thresholds, low-process acceptance, initialization with a rejected middle document or all rejected documents, three infrastructure attempts reusing one compilation, and later requests retrieving accepted knowledge while rejected text stays absent. The requirement-to-PR-to-merge fixture checks no Judge before merge, one Judge before a Host interruption, and reuse of its durable report after restart. The original offline five-dimension algorithm tests remain in `tests/wiki-evaluation.spec.ts`; admission tests are separate in `tests/wiki-admission.spec.ts`.
+
+External conflict regressions cover operator rejection with unchanged original content, already changed files, edits while queued or during Judge execution, explicit reselection after staleness, same-operation replay, source-input failures and a postcommit checkpoint interruption. Rejection preserves the old eligible revision while denying the selected and currently changed unapproved digests. Conflict records and their indexing holds commit together. Terminal rejection removes internal candidate/input copies while retaining the report and immutable raw source.
+
+Progressive generation tests use real Git and the provider to stop on a human module edit after projecting the overview, then resolve and resume the complete generation. Accepted merged content gets a new immutable snapshot and fresh assessment; rejected content retains the previous active snapshot and human file. A second interruption mid-projection and an interruption after activation before outcome checkpoint both recover. Abandonment cannot clear another task's projection marker.
+
+## Final local checks
+
+On 2026-12-08, in `codex/agent-as-judge`, Node `24.22.3` and pnpm `12.23.0`:
+
+- `pnpm run typecheck`: exit 0.
+- `pnpm test`: build completed, 69 test files and 213 tests passed.
+- `pnpm run check:kb-client`: exit 0, `Patched source, upstream bundle and Lylflow bundle match`.
+- `git diff --check`: exit 0.
+
+The adjacent main checkout needed its new artifacts for an assembled Web launch. `pnpm run build:artifacts` passed all eight gates, then `pnpm run build:check` passed both aggregate gates. No DSH source changes were made by this implementation.
+
+## Assembled Web inspection
+
+An isolated `$DSH_HOME` and `preview` profile loaded the current plugin on `127.0.0.1:64413` using fixed test reports and local SQLite/Wiki data. No real model or GitHub operation was used. The in-page directory-picker overlay was present. The initial exact-version exemption used during compatibility investigation was revoked; the final profile launched with the declared DSH alpha.4 / Cordis alpha.3 support and no plugin activation warning.
+
+The browser inspection covered a narrow view and a 1365×900 desktop view: all seven dimensions, an accepted page with tool accuracy 0, explicit inapplicability, report expansion, blank measured Recall, project switching without stale report content, a completed rejected task, and its result-quality rejection reason. A queue-count defect found during this check was fixed with a project-scoped SQL aggregate: completed count includes all pages of tasks, and completed/rejected tasks no longer offer retry. The final real view showed completed count 2 with one annotated admission and one rejection. Temporary viewport overrides were reset, test tabs closed and the temporary preview process stopped after inspection.
+
+## External validation
+
+The deterministic model fixtures establish workflow behavior, isolation and recovery; they do not calibrate real model scores or estimate human agreement. A deployment-owned, independently annotated corpus is still required for real-model threshold calibration. Historical rc.5 / alpha.2 / alpha.3 runtimes and the native Desktop shell were not rerun for this feature. The existing Issue-watch profile was not reconfigured, reinstalled or restarted by this implementation.

@@ -15,6 +15,8 @@ import { readRepository } from './repository-context.ts'
 import { LylflowError } from './error.ts'
 import { registerWikiReadTool } from './wiki/read-tool.ts'
 import type { WikiReaderBinding } from './wiki/read-tool.ts'
+import { attachDshTrace } from './evaluation/dsh-trace.ts'
+import type { EvaluationStore } from './evaluation/store.ts'
 export async function runChild(
   ctx: Context,
   parent: Agent,
@@ -28,6 +30,13 @@ export async function runChild(
   _gitAdminRoot?: string,
   recordChild?: (id: string) => void,
   wikiBinding?: WikiReaderBinding,
+  trace?: {
+    repoId: string
+    taskId: string
+    attemptId: string
+    phase: 'planning' | 'implementing' | 'wiki'
+    store: EvaluationStore
+  },
 ): Promise<unknown> {
   const childId = SessionId(randomUUID())
   recordChild?.(childId)
@@ -80,6 +89,19 @@ export async function runChild(
     return undefined
   })
   let activation: SubagentActivation | undefined
+  const stopTrace = trace
+    ? attachDshTrace(
+        ctx,
+        {
+          repoId: trace.repoId,
+          taskId: trace.taskId,
+          attemptId: trace.attemptId,
+          phase: trace.phase,
+          sessionId: childId,
+        },
+        trace.store,
+      )
+    : undefined
   try {
     activation = await ctx.subagents.startActivation({
       provider: 'spawn',
@@ -128,6 +150,10 @@ export async function runChild(
     }
   } finally {
     unlisten()
-    await activation?.dispose()
+    try {
+      await activation?.dispose()
+    } finally {
+      stopTrace?.()
+    }
   }
 }

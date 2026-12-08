@@ -24,7 +24,12 @@ const next: Partial<Record<State, State>> = {
 export function createRunner(
   store: SqliteStore,
   stages: Stages,
-  limits: { maxStages: number; pollMs: number; repairLimit: number },
+  limits: {
+    maxStages: number
+    pollMs: number
+    repairLimit: number
+    evaluationRetries?: number
+  },
   background?: { runNext(signal: AbortSignal): Promise<boolean> },
 ) {
   const active = new Map<string, Promise<void>>()
@@ -105,6 +110,36 @@ export function createRunner(
       }
     } catch (error) {
       if (!signal.aborted) {
+        if (
+          error instanceof LylflowError &&
+          error.code === 'LYLFLOW_WIKI_SELECTION_STALE' &&
+          store.task(task.id)?.revision !== task.revision
+        )
+          return
+        if (
+          error instanceof LylflowError &&
+          error.code === 'LYLFLOW_EVALUATION_RETRY'
+        ) {
+          const progress = z
+            .object({
+              candidateId: z.string(),
+              attempts: z.number().int().positive(),
+            })
+            .parse(task.evidence.evaluationRetry)
+          const retry = progress.attempts <= (limits.evaluationRetries ?? 0)
+          store.save(
+            {
+              ...task,
+              revision: task.revision + 1,
+              state: retry ? task.state : 'blocked',
+              resumeAt: 'writing_wiki',
+              error: error.message,
+              nextAt: Date.now() + limits.pollMs,
+            },
+            task.revision,
+          )
+          return
+        }
         const migrationRequired =
           error instanceof LylflowError &&
           error.code === 'LYLFLOW_WIKI_MIGRATION_REQUIRED'

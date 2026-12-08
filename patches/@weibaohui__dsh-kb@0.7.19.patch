@@ -1,8 +1,8 @@
 diff --git a/client/bundle.js b/client/bundle.js
-index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662fa37f496 100644
+index c311100018c4e917d0330c642d4a0468aaed58c5..faccc677a6f7b21d414e7cb279d0f6881804491a 100644
 --- a/client/bundle.js
 +++ b/client/bundle.js
-@@ -37,8 +37,32 @@ window.__ModuleLoader__.load({
+@@ -37,8 +37,59 @@ window.__ModuleLoader__.load({
      })()
  
      const NS = 'dshKb'
@@ -20,6 +20,33 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
 +
  
      const ZH = {
++      evaluationTitle: '知识评测',
++      evaluationUnassessed: '未评测',
++      evaluationAccepted: '已收录',
++      evaluationAnnotated: '已收录，过程有低分项',
++      evaluationRejected: '知识未收录',
++      evaluationPending: '等待知识评测',
++      evaluationUnavailable: '数据不足',
++      evaluationNotApplicable: '不适用',
++      evaluationDetails: '评测报告',
++      evaluationHide: '收起报告',
++      evaluationTaskReports: '任务评测报告',
++      evaluationEmpty: '暂无评测报告',
++      evaluationMismatch: '报告与当前项目或候选不一致，请刷新重试',
++      evaluationToolAccuracy: '工具调用准确度',
++      evaluationResultQuality: '结果质量',
++      evaluationContentDifference: '内容差异度',
++      evaluationSourceCredibility: '来源可信度',
++      evaluationCompleteness: '内容完整度',
++      evaluationConsistency: '知识一致性',
++      evaluationRetrievalQuality: '召回相关性（模型判断）',
++      evaluationPrecision: '实测精确率：{value}',
++      evaluationRecall: '实测召回率：{value}',
++      evaluationModel: '评测模型：{provider} / {model}',
++      evaluationCoverage: '工具评测覆盖率：{value}',
++      evaluationCounts: '已收录 {accepted} · 已剔除 {rejected} · 未改变 {unchanged}',
++      evaluationRetry: '评测待重试（第 {attempts} 次）：{error}',
++      evaluationQueued: '决议已排队，评测完成后刷新查看结果',
 +      migrationRequired: '旧布局需要先运行 /wiki-migrate 完成迁移',
 +      candidateMode: '外部可编辑模式，保存会保留为冲突候选',
 +      indexPending: '正文已保存，等待索引',
@@ -35,7 +62,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
        // 通用
        loading: '加载中…',
        searching: '搜索中…',
-@@ -96,7 +120,7 @@ window.__ModuleLoader__.load({
+@@ -96,7 +147,7 @@ window.__ModuleLoader__.load({
        editDocTitle: '编辑这篇正文（保存即写盘，自动进版本历史）',
        editDocBtn: '✏️ 编辑',
        docEditHintBold: '直接改 Markdown 正文。',
@@ -44,7 +71,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
        docSavedHint: '✓ 已保存',
        docSaveFail: '保存失败：',
        docDirtyConfirm: '有未保存的改动，确定放弃？',
-@@ -152,7 +176,7 @@ window.__ModuleLoader__.load({
+@@ -152,7 +203,7 @@ window.__ModuleLoader__.load({
        schemaSavedHint: '约定已保存 · 自动蒸馏与 agent 的下次加工即按新约定执行 ✅',
        schemaSaveFail: '保存失败：',
        schemaResetFail: '获取默认模板失败：',
@@ -53,7 +80,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
        schemaHintBold: '这份约定只作用于当前知识库',
        schemaNotExist: ' schema.md 当前不存在（曾被删除），保存后将按编辑框内容创建。',
        // 历史视图
-@@ -218,7 +242,7 @@ window.__ModuleLoader__.load({
+@@ -218,7 +269,7 @@ window.__ModuleLoader__.load({
        toastAskAiInserted: '已在新任务页填入问题,发送即让 agent 带检索回答 🤖',
        toastAskAiCopied: '无法自动插入,问题已复制到剪贴板,请在输入框粘贴',
        toastAskAiFail: '插入失败,请手动把问题粘贴到输入框',
@@ -62,10 +89,37 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
        toastFeedbackAuto: '已交给 agent 后台处理 🤖 修完自动标 [done]（进度见蒸馏队列面板）',
        toastFeedbackExecutorDownInserted: '执行器不可用,处理指令已写入输入框,发送即执行 ⚠️',
        toastFeedbackExecutorDownCopied: '执行器不可用,指令已复制到剪贴板,请粘贴发送',
-@@ -273,6 +297,18 @@ window.__ModuleLoader__.load({
+@@ -273,6 +324,45 @@ window.__ModuleLoader__.load({
      }
  
      const EN = {
++      evaluationTitle: 'Knowledge evaluation',
++      evaluationUnassessed: 'Unassessed',
++      evaluationAccepted: 'Admitted',
++      evaluationAnnotated: 'Admitted with process warnings',
++      evaluationRejected: 'Knowledge not admitted',
++      evaluationPending: 'Awaiting knowledge evaluation',
++      evaluationUnavailable: 'Insufficient evidence',
++      evaluationNotApplicable: 'Not applicable',
++      evaluationDetails: 'Evaluation report',
++      evaluationHide: 'Hide report',
++      evaluationTaskReports: 'Task evaluation reports',
++      evaluationEmpty: 'No evaluation reports yet',
++      evaluationMismatch: 'Report does not match this project or candidate. Refresh and retry.',
++      evaluationToolAccuracy: 'Tool accuracy',
++      evaluationResultQuality: 'Result quality',
++      evaluationContentDifference: 'Content difference',
++      evaluationSourceCredibility: 'Source credibility',
++      evaluationCompleteness: 'Completeness',
++      evaluationConsistency: 'Knowledge consistency',
++      evaluationRetrievalQuality: 'Retrieval relevance (model assessment)',
++      evaluationPrecision: 'Measured precision: {value}',
++      evaluationRecall: 'Measured recall: {value}',
++      evaluationModel: 'Judge model: {provider} / {model}',
++      evaluationCoverage: 'Assessed tool coverage: {value}',
++      evaluationCounts: 'Admitted {accepted} · Rejected {rejected} · Unchanged {unchanged}',
++      evaluationRetry: 'Evaluation awaiting retry (attempt {attempts}): {error}',
++      evaluationQueued: 'Decision queued. Refresh after evaluation to see its result.',
 +      migrationRequired: 'Run /wiki-migrate before writing to this legacy layout',
 +      candidateMode: 'External-edit mode. Saves are retained as conflict candidates.',
 +      indexPending: 'Page saved. Indexing is pending.',
@@ -81,7 +135,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
        loading: 'Loading…',
        searching: 'Searching…',
        cancel: 'Cancel',
-@@ -324,7 +360,7 @@ window.__ModuleLoader__.load({
+@@ -324,7 +414,7 @@ window.__ModuleLoader__.load({
        editDocTitle: 'Edit this page (saves to disk; a revision snapshot is kept)',
        editDocBtn: '✏️ Edit',
        docEditHintBold: 'Edit the Markdown source directly. ',
@@ -90,7 +144,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
        docSavedHint: '✓ Saved',
        docSaveFail: 'Save failed: ',
        docDirtyConfirm: 'You have unsaved changes. Discard them?',
-@@ -378,7 +414,7 @@ window.__ModuleLoader__.load({
+@@ -378,7 +468,7 @@ window.__ModuleLoader__.load({
        schemaSavedHint: 'Rules saved · auto-distill and the agent\'s next run will use them ✅',
        schemaSaveFail: 'Save failed: ',
        schemaResetFail: 'Failed to load default template: ',
@@ -99,7 +153,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
        schemaHintBold: 'These rules only apply to the current knowledge base',
        schemaNotExist: ' schema.md does not exist yet (was deleted); saving creates it from the editor.',
        historyPath: '🕐 Revision history of {rel} ({n})',
-@@ -439,7 +475,7 @@ window.__ModuleLoader__.load({
+@@ -439,7 +529,7 @@ window.__ModuleLoader__.load({
        toastAskAiInserted: 'Question filled into the new-task page — send to let the agent answer with retrieval 🤖',
        toastAskAiCopied: 'Could not insert automatically — question copied to clipboard; paste into the composer',
        toastAskAiFail: 'Insert failed — paste the question into the composer manually',
@@ -108,7 +162,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
        toastFeedbackAuto: 'Handed to a background agent 🤖 marks [done] when fixed (progress in the distill queue panel)',
        toastFeedbackExecutorDownInserted: 'Executor unavailable — instruction written into the composer; send to run ⚠️',
        toastFeedbackExecutorDownCopied: 'Executor unavailable — instruction copied to clipboard; paste and send',
-@@ -538,7 +574,7 @@ window.__ModuleLoader__.load({
+@@ -538,7 +628,7 @@ window.__ModuleLoader__.load({
      let composerScope = null
      /** kb composer 槽随宿主视图渲染出的当前会话 id——「问 AI」用来确认视图已切到目标会话。 */
      let kbLiveSessionId
@@ -117,7 +171,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
      let kbsCache = null
      async function fetchKbs(force) {
        if (!force && kbsCache && Date.now() - kbsCache.at < 30000) return kbsCache.kbs
-@@ -572,7 +608,7 @@ window.__ModuleLoader__.load({
+@@ -572,7 +662,7 @@ window.__ModuleLoader__.load({
      html[data-dsh-kb-active] .dshDesktopConversationSurface > *:not([data-dsh-kb-view]){display:none !important}
      html[data-dsh-kb-active] .dsh-kb-view{display:flex;flex-direction:column;height:100%;overflow:hidden}
      html[data-dsh-kb-active] .dsh-kb-view > .kb-trigger{display:none}
@@ -126,7 +180,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
      .kb-head{display:flex;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid var(--dsw-alias-border-l2);flex:none;background:var(--dsw-alias-bg-layer-2)}
      .kb-title{font-size:15px;font-weight:600;margin:0;display:flex;align-items:center;gap:8px;flex:none;white-space:nowrap}
      .kb-root{font-size:11px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));font-family:var(--ds-font-family-code,ui-monospace,monospace);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
-@@ -602,6 +638,13 @@ window.__ModuleLoader__.load({
+@@ -602,11 +692,26 @@ window.__ModuleLoader__.load({
      .kb-item .at{flex:none;border:0;background:transparent;color:var(--dsw-alias-brand-primary);cursor:pointer;font-size:11px;padding:0 2px;opacity:0}
      .kb-item:hover .at{opacity:1}
      .kb-main{flex:1;min-width:0;overflow:auto;padding:20px 26px}
@@ -140,7 +194,20 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
      .kb-meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 6px}
      .kb-chip{font-size:11px;line-height:1.6;border-radius:999px;padding:1px 10px;border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary)}
      .kb-chip.title{color:var(--dsw-alias-brand-primary);border-color:color-mix(in srgb,var(--dsw-alias-brand-primary) 35%,var(--dsw-alias-border-l2));font-weight:600}
-@@ -768,7 +811,7 @@ window.__ModuleLoader__.load({
+     .kb-chip.stale{color:#b7791f;border-color:color-mix(in srgb,#b7791f 45%,var(--dsw-alias-border-l2));background:color-mix(in srgb,#b7791f 8%,transparent)}
+     .kb-docbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:0 0 10px;border-bottom:1px solid var(--dsw-alias-border-l2);margin-bottom:14px}
++    .kb-evaluation{margin:0 0 14px;padding:10px;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;color:var(--dsw-alias-label-primary);font-size:13px;overflow-wrap:anywhere}
++    .kb-evaluation-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px;font-weight:500}
++    .kb-evaluation-dimensions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:8px;margin:8px 0}
++    .kb-evaluation-dimension{min-width:0}
++    .kb-evaluation-dimension dt{font-weight:500}
++    .kb-evaluation-dimension dd{margin:2px 0 0;color:var(--dsw-alias-label-secondary);white-space:pre-wrap}
++    .kb-evaluation ul{margin:8px 0;padding-left:18px}
++    .kb-evaluation button{white-space:normal}
+     .kb-docpath{font-size:11px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));font-family:var(--ds-font-family-code,ui-monospace,monospace);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+     /* markdown 渲染 */
+     .kb-md{font-size:13.5px;line-height:1.85;max-width:860px}
+@@ -768,7 +873,7 @@ window.__ModuleLoader__.load({
            const target = m[3].trim()
            nodes.push(h('a', {
              className: 'kb-md-wikilink', key: key++, title: t('wikilinkTitle', { t: target }),
@@ -149,7 +216,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
            }, target))
          } else if (m[5] !== undefined) {
            nodes.push(h('img', { className: 'kb-md-img', key: key++, src: apiFile(normRel(m[6])), alt: m[5], loading: 'lazy' }))
-@@ -884,29 +927,80 @@ window.__ModuleLoader__.load({
+@@ -884,29 +989,241 @@ window.__ModuleLoader__.load({
      }
  
      /** 懒加载目录树（一个根节点段，如 wiki / raw）。 */
@@ -167,40 +234,201 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
 +          finally { setBusy(false) }
 +        } }, t('loadMore')))
 +    }
++    const evaluationDimensions = [
++      ['toolAccuracy', 'evaluationToolAccuracy'], ['resultQuality', 'evaluationResultQuality'],
++      ['contentDifference', 'evaluationContentDifference'], ['sourceCredibility', 'evaluationSourceCredibility'],
++      ['completeness', 'evaluationCompleteness'], ['consistency', 'evaluationConsistency'],
++      ['retrievalQuality', 'evaluationRetrievalQuality'],
++    ]
++    function evaluationPercent(value) { return typeof value === 'number' && Number.isFinite(value) ? Math.round(value * 100) + '%' : '—' }
++    function evaluationLabel(evaluation) {
++      if (!evaluation || evaluation.status === 'unassessed') return 'evaluationUnassessed'
++      if (evaluation.status === 'pending') return 'evaluationPending'
++      const decision = evaluation.summary && evaluation.summary.decision
++      if (evaluation.status === 'rejected' || decision === 'rejected') return 'evaluationRejected'
++      if (decision === 'accepted_with_annotations') return 'evaluationAnnotated'
++      if (decision === 'accepted') return 'evaluationAccepted'
++      return 'evaluationUnassessed'
++    }
++    function EvaluationDimensions({ dimensions }) {
++      const h = React.createElement
++      const tt = useT()
++      return h('dl', { className: 'kb-evaluation-dimensions' }, evaluationDimensions.map(([key, label]) => {
++        const result = dimensions && dimensions[key]
++        const score = result && result.status === 'scored' && typeof result.score === 'number' ? String(result.score) + '/100' : tt(result && result.status === 'not_applicable' ? 'evaluationNotApplicable' : 'evaluationUnavailable')
++        return h('div', { className: 'kb-evaluation-dimension', key, 'data-evaluation-dimension': key },
++          h('dt', null, tt(label) + ' · ' + score),
++          result && result.reason && h('dd', null, result.reason))
++      }))
++    }
++    function EvaluationReportView({ kb, reportId }) {
++      const h = React.createElement
++      const tt = useT()
++      const key = JSON.stringify([kb, reportId])
++      const [state, setState] = React.useState({ key, status: 'loading' })
++      const [retry, setRetry] = React.useState(0)
++      React.useEffect(() => {
++        const controller = new AbortController()
++        setState({ key, status: 'loading' })
++        fetch(`${API}/evaluations/report?kb=${encodeURIComponent(kb)}&reportId=${encodeURIComponent(reportId)}`, { signal: controller.signal })
++          .then(readJson).then((data) => {
++            if (controller.signal.aborted) return
++            if (!data.report || data.report.reportId !== reportId || 'repo-' + data.report.repoId !== kb || !String(data.report.pageId).startsWith('projects/' + kb + '/')) throw Error(tt('evaluationMismatch'))
++            setState({ key, status: 'ok', report: data.report })
++          }).catch((error) => { if (!controller.signal.aborted) setState({ key, status: 'error', error: error.message }) })
++        return () => controller.abort()
++      }, [kb, reportId, retry])
++      if (state.key !== key || state.status === 'loading') return h('div', { className: 'kb-spin', role: 'status' }, tt('loading'))
++      if (state.status === 'error') return h('div', { className: 'kb-err' }, state.error, ' ', h('button', { className: 'kb-btn', onClick: () => setRetry((value) => value + 1) }, tt('retry')))
++      const report = state.report
++      const facts = report.ruleFacts || {}
++      const retrieval = facts.retrieval || {}
++      const assessment = report.assessment || {}
++      const model = report.judge || {}
++      return h('div', { className: 'kb-evaluation', 'data-evaluation-report': reportId },
++        h('div', { className: 'kb-evaluation-head' }, tt('evaluationDetails') + ' · ' + reportId),
++        h('p', null, tt('evaluationModel', model)),
++        h(EvaluationDimensions, { dimensions: assessment.dimensions }),
++        h('p', null, tt('evaluationPrecision', { value: evaluationPercent(retrieval.precision) })),
++        h('p', null, tt('evaluationRecall', { value: evaluationPercent(retrieval.recall) })),
++        h('p', null, tt('evaluationCoverage', { value: evaluationPercent(facts.toolAccuracy && facts.toolAccuracy.coverage) })),
++        assessment.change && h('p', null, assessment.change.effectiveIncrement),
++        h('ul', null, (assessment.findings || []).map((finding, index) => h('li', { key: index }, finding.message))))
++    }
++    function EvaluationSummaryView({ kb, evaluation }) {
++      const h = React.createElement
++      const tt = useT()
++      const [expanded, setExpanded] = React.useState(false)
++      const summary = evaluation && evaluation.summary
++      const identity = JSON.stringify([kb, summary && summary.reportId])
++      const [expandedIdentity, setExpandedIdentity] = React.useState(identity)
++      const showReport = expanded && expandedIdentity === identity
++      return h('section', { className: 'kb-evaluation', 'aria-label': tt('evaluationTitle') },
++        h('div', { className: 'kb-evaluation-head' },
++          h('span', null, tt(evaluationLabel(evaluation))),
++          summary && h('button', { className: 'kb-btn', 'aria-expanded': showReport, onClick: () => { setExpandedIdentity(identity); setExpanded(!showReport) } }, tt(showReport ? 'evaluationHide' : 'evaluationDetails'))),
++        summary && h(EvaluationDimensions, { dimensions: summary.dimensions }),
++        summary && h('ul', null, (summary.reasons || []).concat(summary.annotations || []).map((reason, index) => h('li', { key: index }, reason))),
++        showReport && h(EvaluationReportView, { key: identity, kb, reportId: summary.reportId }))
++    }
++    function EvaluationTaskReportsBody({ kb, taskId }) {
++      const h = React.createElement
++      const tt = useT()
++      const key = JSON.stringify([kb, taskId])
++      const [state, setState] = React.useState({ key, items: [], status: 'loading' })
++      const controller = React.useRef(null)
++      const load = (cursor) => {
++        if (controller.current) controller.current.abort()
++        const current = new AbortController()
++        controller.current = current
++        const url = `${API}/evaluations?kb=${encodeURIComponent(kb)}&taskId=${encodeURIComponent(taskId)}` + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '')
++        fetch(url, { signal: current.signal }).then(readJson).then((data) => {
++          if (current.signal.aborted) return
++          if (data.kbId !== kb || (data.items || []).some((item) => item.taskId !== taskId || !String(item.pageId).startsWith('projects/' + kb + '/'))) throw Error(tt('evaluationMismatch'))
++          setState((old) => ({ key, status: 'ok', items: cursor && old.key === key ? old.items.concat(data.items || []) : (data.items || []), cursor: data.nextCursor }))
++        }).catch((error) => { if (!current.signal.aborted) setState((old) => ({ ...old, key, status: 'error', error: error.message })) })
++      }
++      React.useEffect(() => { setState({ key, items: [], status: 'loading' }); load(); return () => { if (controller.current) controller.current.abort() } }, [kb, taskId])
++      if (state.key !== key || state.status === 'loading') return h('div', { className: 'kb-spin', role: 'status' }, tt('loading'))
++      return h('div', null,
++        state.status === 'error' && h('div', { className: 'kb-err' }, state.error, ' ', h('button', { className: 'kb-btn', onClick: () => load() }, tt('retry'))),
++        !state.items.length && h('p', null, tt('evaluationEmpty')),
++        state.items.map((summary) => h('div', { key: summary.reportId }, h('p', null, summary.pageId), h(EvaluationSummaryView, { kb, evaluation: { status: summary.decision === 'rejected' ? 'rejected' : 'assessed', summary } }))),
++        state.cursor && h('button', { className: 'kb-btn', onClick: () => load(state.cursor) }, tt('loadMore')))
++    }
++    function EvaluationTaskReports({ kb, taskId }) {
++      const h = React.createElement
++      const tt = useT()
++      const [expanded, setExpanded] = React.useState(false)
++      return h('div', null,
++        h('button', { className: 'kb-btn', 'aria-expanded': expanded, onClick: () => setExpanded((value) => !value) }, tt('evaluationTaskReports')),
++        expanded && h(EvaluationTaskReportsBody, { key: JSON.stringify([kb, taskId]), kb, taskId }))
++    }
 +    function ProjectConflicts({ kb, exclusive, onHint, onChanged }) {
 +      const [state, setState] = React.useState({ items: [] })
 +      const [candidate, setCandidate] = React.useState(null)
 +      const [reason, setReason] = React.useState('')
++      const [busy, setBusy] = React.useState(false)
++      const [pending, setPending] = React.useState(null)
 +      const operation = React.useRef(null)
++      const scope = React.useRef(kb)
++      scope.current = kb
++      const loading = React.useRef(null)
++      const selecting = React.useRef(null)
 +      const url = `${API}/conflicts?kb=${encodeURIComponent(kb)}`
-+      const load = () => fetch(url).then(readJson).then(setState).catch((e) => setState({ items: [], error: e.message }))
-+      React.useEffect(() => { load() }, [kb])
++      const load = () => {
++        if (loading.current) loading.current.abort()
++        const controller = new AbortController()
++        loading.current = controller
++        return fetch(url, { signal: controller.signal }).then(readJson)
++          .then((data) => { if (!controller.signal.aborted && scope.current === kb) setState(data) })
++          .catch((error) => { if (!controller.signal.aborted && scope.current === kb) setState((old) => ({ ...old, error: error.message })) })
++      }
++      React.useEffect(() => {
++        setCandidate(null); setState({ items: [] }); setPending(null); setBusy(false); setReason(''); operation.current = null
++        load()
++        return () => { if (loading.current) loading.current.abort(); if (selecting.current) selecting.current.abort() }
++      }, [kb])
++      React.useEffect(() => {
++        if (!pending || pending.kb !== kb) return
++        const controller = new AbortController()
++        let timer = null
++        const poll = async () => {
++          try {
++            const status = await readJson(await fetch(`${API}/status?kb=${encodeURIComponent(kb)}`, { signal: controller.signal }))
++            if (!Number.isFinite(status.pollMs) || status.pollMs <= 0) throw Error(t('evaluationMismatch'))
++            while (!controller.signal.aborted) {
++              await new Promise((resolve) => { timer = setTimeout(resolve, status.pollMs) })
++              if (controller.signal.aborted) return
++              const current = await readJson(await fetch(`${API}/conflicts/file?kb=${encodeURIComponent(kb)}&candidateId=${encodeURIComponent(pending.candidateId)}`, { signal: controller.signal }))
++              if (controller.signal.aborted || scope.current !== kb) return
++              if (current.state !== 'evaluating' && current.state !== 'pending') { setPending(null); load(); onChanged(); return }
++              await load()
++            }
++          } catch (error) { if (!controller.signal.aborted && scope.current === kb) setState((old) => ({ ...old, error: error.message })) }
++        }
++        poll()
++        return () => { controller.abort(); if (timer !== null) clearTimeout(timer) }
++      }, [kb, pending])
 +      const select = async (item) => {
-+        try { setCandidate(await readJson(await fetch(`${API}/conflicts/file?kb=${encodeURIComponent(kb)}&candidateId=${encodeURIComponent(item.candidateId)}`))) }
-+        catch (e) { onHint(e.message) }
++        if (selecting.current) selecting.current.abort()
++        const controller = new AbortController()
++        selecting.current = controller
++        try {
++          const selected = await readJson(await fetch(`${API}/conflicts/file?kb=${encodeURIComponent(kb)}&candidateId=${encodeURIComponent(item.candidateId)}`, { signal: controller.signal }))
++          if (!controller.signal.aborted && scope.current === kb) setCandidate(selected)
++        } catch (e) { if (!controller.signal.aborted && scope.current === kb) onHint(e.message) }
 +      }
 +      const decide = async (kind) => {
++        if (busy) return
++        setBusy(true)
 +        const decision = { kind, text: kind === 'merge' ? candidate.text : undefined, reason }
++        const candidateId = candidate.candidateId
 +        try {
-+          await readJson(await fetch(`${API}/conflicts/resolve?kb=${encodeURIComponent(kb)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ candidateId: candidate.candidateId, expectedDigest: candidate.currentDigest, operationId: editorOperation(operation, candidate.currentDigest, JSON.stringify(decision)), decision }) }))
++          const response = await fetch(`${API}/conflicts/resolve?kb=${encodeURIComponent(kb)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ candidateId: candidate.candidateId, expectedDigest: candidate.currentDigest, operationId: editorOperation(operation, candidate.currentDigest, JSON.stringify(decision)), decision }) })
++          await readJson(response)
++          if (scope.current !== kb) return
++          if (response.status === 202) { setPending({ kb, candidateId }); onHint(t('evaluationQueued')) }
 +          setCandidate(null); load(); onChanged()
-+        } catch (e) { onHint(e.message) }
++        } catch (e) { if (scope.current === kb) onHint(e.message) }
++        finally { if (scope.current === kb) setBusy(false) }
 +      }
 +      const h = React.createElement
 +      return h('div', { className: 'kb-md' },
 +        h('button', { className: 'kb-btn', onClick: load }, t('refresh')),
++        pending && pending.kb === kb && h('p', { role: 'status' }, t('evaluationPending')),
 +        state.error && h('div', { className: 'kb-err' }, state.error),
 +        state.items.map((item) => h('button', { key: item.candidateId, className: 'kb-item', onClick: () => select(item) }, item.id + ' · ' + item.state)),
-+        h(PageMore, { url, cursor: state.nextCursor, onPage: (page) => setState((old) => ({ ...page, items: old.items.concat(page.items) })) }),
++        h(PageMore, { url, cursor: state.nextCursor, onPage: (page) => { if (scope.current === kb) setState((old) => ({ ...page, items: old.items.concat(page.items) })) } }),
 +        candidate && h('div', null,
 +          h('p', null, candidate.id),
 +          !exclusive && h('p', null, t('externalConfirm')),
-+          h('textarea', { className: 'kb-schema-ta', value: candidate.text, onChange: (event) => setCandidate({ ...candidate, text: event.target.value }) }),
-+          h('input', { className: 'kb-search', placeholder: t('rejectionReason'), value: reason, onChange: (event) => setReason(event.target.value) }),
-+          h('button', { className: 'kb-btn', onClick: () => select(candidate) }, t('refresh')),
-+          h('button', { className: 'kb-btn', onClick: () => decide('accept') }, t('acceptCandidate')),
-+          h('button', { className: 'kb-btn', onClick: () => decide('merge') }, t('mergeCandidate')),
-+          h('button', { className: 'kb-btn danger', disabled: !reason.trim(), onClick: () => decide('reject') }, t('rejectCandidate'))))
++          h('textarea', { className: 'kb-schema-ta', disabled: busy || candidate.state === 'evaluating', value: candidate.text, onChange: (event) => setCandidate({ ...candidate, text: event.target.value }) }),
++          h('input', { className: 'kb-search', disabled: busy, placeholder: t('rejectionReason'), value: reason, onChange: (event) => setReason(event.target.value) }),
++          h('button', { className: 'kb-btn', disabled: busy, onClick: () => select(candidate) }, t('refresh')),
++          h('button', { className: 'kb-btn', disabled: busy || candidate.state === 'evaluating', onClick: () => decide('accept') }, t('acceptCandidate')),
++          h('button', { className: 'kb-btn', disabled: busy || candidate.state === 'evaluating', onClick: () => decide('merge') }, t('mergeCandidate')),
++          h('button', { className: 'kb-btn danger', disabled: busy || candidate.state === 'evaluating' || !reason.trim(), onClick: () => decide('reject') }, t('rejectCandidate'))))
 +    }
 +
      function TreeSection(props) {
@@ -234,7 +462,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
            .catch(() => setKids((k) => ({ ...k, [rel]: [] })))
        }
  
-@@ -939,6 +1033,7 @@ window.__ModuleLoader__.load({
+@@ -939,6 +1256,7 @@ window.__ModuleLoader__.load({
              ))
            }
          }
@@ -242,7 +470,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
          return rows
        }
  
-@@ -965,7 +1060,7 @@ window.__ModuleLoader__.load({
+@@ -965,7 +1283,7 @@ window.__ModuleLoader__.load({
  
        React.useEffect(() => {
          let alive = true
@@ -251,7 +479,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
            .then(readJson)
            .then((d) => {
              if (!alive) return
-@@ -1013,12 +1108,12 @@ window.__ModuleLoader__.load({
+@@ -1013,12 +1331,12 @@ window.__ModuleLoader__.load({
        React.useEffect(() => {
          let alive = true
          setState({ status: 'loading' })
@@ -266,7 +494,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
  
        if (state.status === 'loading') return h('div', { className: 'kb-spin' }, tt('loading'))
        if (state.status === 'error') return h('div', { className: 'kb-err' }, tt('readFail') + state.message)
-@@ -1033,7 +1128,7 @@ window.__ModuleLoader__.load({
+@@ -1033,7 +1351,7 @@ window.__ModuleLoader__.load({
        const openDel = async () => {
          setDel({ refs: null })
          try {
@@ -275,15 +503,16 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
            const hits = (d.hits || []).map((x) => x.rel || x.path || '').filter((x) => x && x !== rel)
            setDel({ refs: Array.from(new Set(hits)) })
          } catch (e) { setDel({ refs: [] }) }
-@@ -1056,6 +1151,7 @@ window.__ModuleLoader__.load({
+@@ -1056,6 +1374,8 @@ window.__ModuleLoader__.load({
  
        return h('div', null,
          meta.length ? h('div', { className: 'kb-meta' }, meta) : null,
++        inWiki && h(EvaluationSummaryView, { key: JSON.stringify([kb, rel, doc.digest]), kb, evaluation: doc.evaluation }),
 +        doc.indexStatus && h('p', { className: 'kb-schema-hint' }, tt(doc.indexStatus === 'failed' ? 'indexFailed' : 'indexPending')),
          h('div', { className: 'kb-docbar' },
            h('span', { className: 'kb-docpath', title: rel }, rel + (doc.size != null ? ' · ' + fmtSize(doc.size) : '') + (doc.mtime ? ' · ' + fmtTime(doc.mtime) : '')),
            h('button', { className: 'kb-btn', onClick: () => onAt(rel) }, tt('docAtAgent')),
-@@ -1063,7 +1159,7 @@ window.__ModuleLoader__.load({
+@@ -1063,7 +1383,7 @@ window.__ModuleLoader__.load({
            inWiki && isMd && props.onEdit ? h('button', { className: 'kb-btn', title: tt('editDocTitle'), onClick: () => props.onEdit(rel) }, tt('editDocBtn')) : null,
            (inWiki || inRaw) && props.onDelete ? h('button', { className: 'kb-btn danger', title: tt('delDocTitle'), onClick: openDel }, tt('delDocBtn')) : null,
            inWiki && isMd ? h('button', { className: 'kb-btn', title: tt('historyTitle'), onClick: () => onNav({ kind: 'history', rel }) }, tt('historyBtn')) : null,
@@ -292,7 +521,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
            doc.kind !== 'binary' ? h('a', { className: 'kb-btn', style: { textDecoration: 'none' }, href: apiFile(rel, true), title: tt('downloadTitle') }, tt('downloadBtn')) : null,
            doc.kind === 'binary' ? h('a', { className: 'kb-btn', style: { textDecoration: 'none' }, href: apiFile(rel, true) }, tt('downloadBinary')) : null,
            inRaw ? h('label', { className: 'kb-btn', style: { cursor: 'pointer' }, title: tt('uploadToTitle', { dir: dirOf || 'raw' }) },
-@@ -1082,7 +1178,7 @@ window.__ModuleLoader__.load({
+@@ -1082,7 +1402,7 @@ window.__ModuleLoader__.load({
                    del.refs.length > 8 ? h('span', null, '… 共 ' + del.refs.length + ' 处命中') : null),
              h('div', { className: 'kb-modal-acts' },
                h('button', { className: 'kb-btn', onClick: () => setDel(null) }, tt('cancel')),
@@ -301,7 +530,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
              ),
            ),
          ),
-@@ -1101,7 +1197,7 @@ window.__ModuleLoader__.load({
+@@ -1101,7 +1421,7 @@ window.__ModuleLoader__.load({
              ),
              h('div', { className: 'kb-modal-acts' },
                h('button', { className: 'kb-btn', onClick: () => setFb(null) }, tt('cancel')),
@@ -310,7 +539,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
              ),
            ),
          ),
-@@ -1121,34 +1217,49 @@ window.__ModuleLoader__.load({
+@@ -1121,34 +1441,49 @@ window.__ModuleLoader__.load({
        const tt = useT()
        const { kb, kbName, onDone, onHint, onSaved } = props
        const [state, setState] = React.useState({ status: 'loading' })
@@ -370,7 +599,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
          } catch (e) { onHint(tt('schemaResetFail') + ((e && e.message) || e)) }
        }
  
-@@ -1157,21 +1268,21 @@ window.__ModuleLoader__.load({
+@@ -1157,21 +1492,21 @@ window.__ModuleLoader__.load({
        return h('div', { className: 'kb-schema' },
          h('div', { className: 'kb-docbar' },
            h('span', { className: 'kb-docpath' }, tt('schemaPath', { name: kbName || tt('schemaMainLib') })),
@@ -397,7 +626,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
              }
            },
          }),
-@@ -1187,29 +1298,43 @@ window.__ModuleLoader__.load({
+@@ -1187,29 +1522,43 @@ window.__ModuleLoader__.load({
        const tt = useT()
        const { rel, kb, onDone, onHint, onSaved } = props
        const [state, setState] = React.useState({ status: 'loading' })
@@ -450,7 +679,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
        }
  
        if (state.status === 'loading') return h('div', { className: 'kb-spin' }, tt('loading'))
-@@ -1217,17 +1342,17 @@ window.__ModuleLoader__.load({
+@@ -1217,17 +1566,17 @@ window.__ModuleLoader__.load({
        return h('div', { className: 'kb-schema' },
          h('div', { className: 'kb-docbar' },
            h('span', { className: 'kb-docpath', title: rel }, rel),
@@ -472,7 +701,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
              }
            },
          }),
-@@ -1245,9 +1370,9 @@ window.__ModuleLoader__.load({
+@@ -1245,9 +1594,9 @@ window.__ModuleLoader__.load({
  
        const load = React.useCallback(() => {
          setState((s) => ({ ...s, status: 'loading' }))
@@ -484,7 +713,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
            .catch((e) => setState({ status: 'error', message: String((e && e.message) || e) }))
        }, [kb])
        React.useEffect(() => { load() }, [load])
-@@ -1255,8 +1380,8 @@ window.__ModuleLoader__.load({
+@@ -1255,8 +1604,8 @@ window.__ModuleLoader__.load({
        const act = async (kind, it) => {
          if (kind === 'purge' && !window.confirm(tt('trashPurgeConfirm', { name: it.rel }))) return
          try {
@@ -495,7 +724,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
            }))
            onHint(kind === 'restore' ? tt('trashRestoredHint', { rel: it.rel }) : tt('trashPurgedHint', { rel: it.rel }))
            if (onChanged) onChanged()
-@@ -1267,7 +1392,7 @@ window.__ModuleLoader__.load({
+@@ -1267,7 +1616,7 @@ window.__ModuleLoader__.load({
        const purgeAll = async () => {
          if (!window.confirm(tt('trashPurgeAllConfirm', { n: state.items.length }))) return
          try {
@@ -504,7 +733,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
              method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
            }))
            onHint(tt('trashPurgedAllHint', { n: state.items.length }))
-@@ -1285,6 +1410,7 @@ window.__ModuleLoader__.load({
+@@ -1285,6 +1634,7 @@ window.__ModuleLoader__.load({
            h('button', { className: 'kb-btn', onClick: load }, tt('refresh')),
            state.items.length ? h('button', { className: 'kb-btn danger', onClick: purgeAll }, tt('trashPurgeAllBtn')) : null,
          ),
@@ -512,7 +741,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
          state.items.length === 0 ? h('div', { className: 'kb-empty' }, tt('trashEmpty')) : null,
          state.items.map((it) => h('div', { key: it.entry, className: 'kb-docbar' },
            h('span', { className: 'kb-docpath', title: it.entry }, it.rel),
-@@ -1306,16 +1432,16 @@ window.__ModuleLoader__.load({
+@@ -1306,16 +1656,16 @@ window.__ModuleLoader__.load({
  
        const load = React.useCallback(() => {
          setState({ status: 'loading' })
@@ -532,7 +761,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
            setViewing({ ts, text: d.text })
          } catch (e) { onHint(tt('historyReadFail') + ((e && e.message) || e)) }
        }
-@@ -1323,9 +1449,9 @@ window.__ModuleLoader__.load({
+@@ -1323,9 +1673,9 @@ window.__ModuleLoader__.load({
        const restore = async (ts) => {
          if (!window.confirm(tt('historyRestoreConfirm', { rel, ts: ts.slice(0, 15) }))) return
          try {
@@ -544,7 +773,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
            }))
            onHint(tt('historyRestoredHint'))
            onRestored()
-@@ -1346,6 +1472,7 @@ window.__ModuleLoader__.load({
+@@ -1346,6 +1696,7 @@ window.__ModuleLoader__.load({
            h('button', { className: 'kb-btn', onClick: () => onNav({ kind: 'doc', rel }) }, tt('historyBack')),
            h('button', { className: 'kb-btn', onClick: load }, tt('refresh')),
          ),
@@ -552,7 +781,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
          state.items.length === 0 ? h('div', { className: 'kb-empty' }, tt('historyEmpty')) : null,
          viewing ? h('div', null,
            h('div', { className: 'kb-docbar' },
-@@ -1377,21 +1504,22 @@ window.__ModuleLoader__.load({
+@@ -1377,21 +1728,22 @@ window.__ModuleLoader__.load({
        React.useEffect(() => {
          let alive = true
          setState({ status: 'loading' })
@@ -578,7 +807,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
          hits.map((hit, i) => h('div', { className: 'kb-hit', key: i },
            h('button', { className: 'kb-hit-file', onClick: () => onNav({ kind: 'doc', rel: hit.rel }) }, '📄', hit.rel),
            h('button', { className: 'kb-item', style: { width: 'auto', display: 'inline-flex', marginLeft: 8, padding: '0 6px', fontSize: 11 }, onClick: () => onAt(hit.rel) }, '@'),
-@@ -1478,12 +1606,12 @@ window.__ModuleLoader__.load({
+@@ -1478,14 +1830,17 @@ window.__ModuleLoader__.load({
            h('div', { className: 'kb-q-main' },
              h('div', { className: 'kb-q-name' },
                h('span', { className: `kb-chip ${it.status}` }, qStatusLabel(tt, it.status)),
@@ -592,8 +821,22 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
 +              kbName(it.kbId)}] ${it.rel || it.name || it.id}`),
              it.note ? h('div', { className: `kb-q-note${it.status === 'failed' ? ' err' : ''}`, title: it.error || it.note }, it.note || it.error) : null,
              it.error && it.note ? h('div', { className: 'kb-q-note err', title: it.error }, it.error) : null,
++            it.knowledgeSummary && h('div', { className: 'kb-q-note' }, tt('evaluationCounts', { accepted: it.knowledgeSummary.accepted + it.knowledgeSummary.annotated, rejected: it.knowledgeSummary.rejected, unchanged: it.knowledgeSummary.unchanged })),
++            it.evaluationRetry && h('div', { className: 'kb-q-note' }, tt('evaluationRetry', { attempts: it.evaluationRetry.attempts, error: it.evaluationRetry.errorCode })),
++            it.taskId && h(EvaluationTaskReports, { kb: it.kbId, taskId: it.taskId }),
            ),
-@@ -1560,7 +1688,7 @@ window.__ModuleLoader__.load({
+           h('div', { className: 'kb-q-side' },
+             h('span', { className: 'kb-q-time' }, it.finishedAt || it.startedAt ? fmtTime(Date.parse(it.finishedAt || it.startedAt)) : ''),
+@@ -1494,7 +1849,7 @@ window.__ModuleLoader__.load({
+                 ? h('button', { className: 'kb-btn', onClick: () => onNav({ kind: 'doc', rel: it.pages[0] }) }, tt('qViewOutput')) : null,
+               it.sessionId && (it.status === 'running' || it.status === 'done' || it.status === 'failed')
+                 ? h('button', { className: 'kb-btn', onClick: () => openKbSession(it.sessionId, onHint) }, tt('openSession')) : null,
+-              (it.status === 'failed' || it.status === 'done' || it.status === 'skipped')
++              (it.retryable ?? (it.status === 'failed' || it.status === 'done' || it.status === 'skipped'))
+                 ? h('button', { className: 'kb-btn', onClick: () => onAction('retry', { id: it.id }) }, tt('retry')) : null,
+               it.status === 'queued' ? h('button', { className: 'kb-btn', onClick: () => onAction('cancel', { id: it.id }) }, tt('cancel')) : null,
+             ),
+@@ -1560,7 +1915,7 @@ window.__ModuleLoader__.load({
      let kbRootCache = null // { root, at }
      async function fetchKbRoot() {
        if (kbRootCache && Date.now() - kbRootCache.at < 60000) return kbRootCache.root
@@ -602,7 +845,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
        if (root) kbRootCache = { root, at: Date.now() }
        return root
      }
-@@ -1839,10 +1967,8 @@ window.__ModuleLoader__.load({
+@@ -1839,10 +2194,8 @@ window.__ModuleLoader__.load({
        }
        const waitObserver = new MutationObserver(tryPlace)
        waitObserver.observe(document.body, { childList: true, subtree: true })
@@ -613,7 +856,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
          waitObserver.disconnect()
          try { if (root) root.unmount() } catch {}
          try { if (container) container.remove() } catch {}
-@@ -1885,14 +2011,6 @@ window.__ModuleLoader__.load({
+@@ -1885,14 +2238,6 @@ window.__ModuleLoader__.load({
        }
        applyLabel()
        entry.addEventListener('click', () => { if (kbOpen) kbOpen() })
@@ -628,7 +871,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
        // 语言切换时刷新 DOM 入口文案：apply 里 ctx.locale.subscribe(notifyLocale) → localeListeners 回调 applyLabel
        localeListeners.add(applyLabel)
        let root
-@@ -1911,10 +2029,8 @@ window.__ModuleLoader__.load({
+@@ -1911,10 +2256,8 @@ window.__ModuleLoader__.load({
        }
        const waitObserver = new MutationObserver(() => tryPlace())
        waitObserver.observe(document.body, { childList: true, subtree: true })
@@ -639,7 +882,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
          waitObserver.disconnect()
          rootObserver.disconnect()
          localeListeners.delete(applyLabel)
-@@ -2071,27 +2187,32 @@ window.__ModuleLoader__.load({
+@@ -2071,27 +2414,32 @@ window.__ModuleLoader__.load({
        const [query, setQuery] = React.useState('')
        const [error, setError] = React.useState(null)
        const [toast, setToast] = React.useState(null)
@@ -677,7 +920,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
  
        const queueAction = async (op, body) => {
          try {
-@@ -2111,12 +2232,12 @@ window.__ModuleLoader__.load({
+@@ -2111,12 +2459,12 @@ window.__ModuleLoader__.load({
          setError(null)
          fetch(`${API}/status?kb=${encodeURIComponent(kbId)}`)
            .then(readJson)
@@ -692,7 +935,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
        }, [open, kbId])
        React.useEffect(() => { activeKbId = kbId }, [kbId])
  
-@@ -2132,7 +2253,8 @@ window.__ModuleLoader__.load({
+@@ -2132,7 +2480,8 @@ window.__ModuleLoader__.load({
  
        const showHint = (msg) => {
          setToast(msg)
@@ -702,7 +945,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
        }
  
        const atRel = (rel) => {
-@@ -2170,23 +2292,16 @@ window.__ModuleLoader__.load({
+@@ -2170,23 +2519,16 @@ window.__ModuleLoader__.load({
        }
  
        // 页面反馈:记录进本库 wiki/meta/feedback.md;勾选自动处理时由后台会话执行,执行器缺席降级为写入输入框
@@ -732,7 +975,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
        }
  
        const upload = async (dir, files) => {
-@@ -2216,7 +2331,7 @@ window.__ModuleLoader__.load({
+@@ -2216,7 +2558,7 @@ window.__ModuleLoader__.load({
          try {
            await readJson(await fetch(`${API}/kb/delete`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: k.id }) }))
            fetchKbs(true).then((l) => setKbs(l || []))
@@ -741,7 +984,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
            setReloadTick((tk) => tk + 1)
            showHint(tt('toastDelDone', { name: k.name }))
          } catch (e) { showHint(tt('toastDelFail') + ((e && e.message) || e)) }
-@@ -2280,9 +2395,9 @@ window.__ModuleLoader__.load({
+@@ -2280,9 +2622,9 @@ window.__ModuleLoader__.load({
          if (n.kind === 'search') setQuery(n.q)
        }
  
@@ -753,7 +996,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
            showHint(tt('deletedHint'))
            setReloadTick((tk) => tk + 1)
            setNav({ kind: 'doc', rel: 'index.md' })
-@@ -2324,6 +2439,8 @@ window.__ModuleLoader__.load({
+@@ -2324,6 +2666,8 @@ window.__ModuleLoader__.load({
              }),
              h('button', { className: 'kb-btn', title: tt('askAiTitle'), onClick: askAi }, tt('askAiBtn')),
              h('span', { className: 'kb-root', title: status && status.root }, status && status.root ? status.root : ''),
@@ -762,7 +1005,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
              queueBtn,
              h('label', { className: 'kb-btn primary', style: { cursor: 'pointer' }, title: tt('uploadTitle') },
                tt('uploadBtn'),
-@@ -2332,7 +2449,7 @@ window.__ModuleLoader__.load({
+@@ -2332,7 +2676,7 @@ window.__ModuleLoader__.load({
                  onChange: (e) => { const fs = Array.from(e.target.files || []); e.target.value = ''; if (fs.length) upload(uploadTargetDir(), fs) },
                }),
              ),
@@ -771,7 +1014,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
              h('button', { className: 'kb-btn', onClick: () => setOpen(false) }, tt('close')),
            ),
            h('div', { className: 'kb-body' },
-@@ -2340,26 +2457,25 @@ window.__ModuleLoader__.load({
+@@ -2340,26 +2684,25 @@ window.__ModuleLoader__.load({
                h('div', { className: 'kb-kbrow' },
                  h('select', {
                    className: 'kb-kbsel', value: kbs ? kbId : '', title: tt('switchKb'), 'aria-label': tt('switchKbAria'),
@@ -803,7 +1046,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
                !error && nav.kind === 'history' && h(HistoryView, { rel: nav.rel, kb: kbId, onNav, onHint: showHint, onRestored: () => setReloadTick((tk) => tk + 1) }),
                !error && nav.kind === 'schema-edit' && h(SchemaEditor, {
                  kb: kbId, kbName: curKb && curKb.name, onHint: showHint,
-@@ -2374,8 +2490,8 @@ window.__ModuleLoader__.load({
+@@ -2374,8 +2717,8 @@ window.__ModuleLoader__.load({
  
                !error && nav.kind === 'trash' && h(TrashView, {
                  kb: kbId, onNav, onHint: showHint, onChanged: () => setReloadTick((tk) => tk + 1),
@@ -814,7 +1057,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
              ),
            ),
          ),
-@@ -2429,7 +2545,7 @@ window.__ModuleLoader__.load({
+@@ -2429,7 +2772,7 @@ window.__ModuleLoader__.load({
                // 语言切换由 locale 服务回调 notifyLocale：自增 localeVersion（驱动 useT/useSyncExternalStore 重渲染）
                // + 通知 localeListeners（DOM 入口 applyLabel 等）。必须以方法调用 ctx.locale.subscribe(fn) 触发，
                // 裸赋值 localeSubscribe = ctx.locale.subscribe 会丢 this、回调时 this.listeners 抛 TypeError（0.7.7 回归）。
@@ -823,7 +1066,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
                // 立即通知一次：让已挂载的 DOM 入口和 CSS 变量用 bound（而非兜底词典）刷新
                notifyLocale()
              }
-@@ -2456,20 +2572,6 @@ window.__ModuleLoader__.load({
+@@ -2456,20 +2799,6 @@ window.__ModuleLoader__.load({
            }
          } catch (e) { console.error('[dsh-kb] sidebar entry:', e) }
  
@@ -845,10 +1088,10 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..f906f1e81ef38c0e4b084f0c83b89662
          try {
            composerScope = null
 diff --git a/client/index.js b/client/index.js
-index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc859a335854 100644
+index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..65110be89428336e3c899712b6025eb37b45574c 100644
 --- a/client/index.js
 +++ b/client/index.js
-@@ -27,8 +27,32 @@ const API = (() => {
+@@ -27,8 +27,59 @@ const API = (() => {
  })()
  
  const NS = 'dshKb'
@@ -866,6 +1109,33 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
 +
  
  const ZH = {
++  evaluationTitle: '知识评测',
++  evaluationUnassessed: '未评测',
++  evaluationAccepted: '已收录',
++  evaluationAnnotated: '已收录，过程有低分项',
++  evaluationRejected: '知识未收录',
++  evaluationPending: '等待知识评测',
++  evaluationUnavailable: '数据不足',
++  evaluationNotApplicable: '不适用',
++  evaluationDetails: '评测报告',
++  evaluationHide: '收起报告',
++  evaluationTaskReports: '任务评测报告',
++  evaluationEmpty: '暂无评测报告',
++  evaluationMismatch: '报告与当前项目或候选不一致，请刷新重试',
++  evaluationToolAccuracy: '工具调用准确度',
++  evaluationResultQuality: '结果质量',
++  evaluationContentDifference: '内容差异度',
++  evaluationSourceCredibility: '来源可信度',
++  evaluationCompleteness: '内容完整度',
++  evaluationConsistency: '知识一致性',
++  evaluationRetrievalQuality: '召回相关性（模型判断）',
++  evaluationPrecision: '实测精确率：{value}',
++  evaluationRecall: '实测召回率：{value}',
++  evaluationModel: '评测模型：{provider} / {model}',
++  evaluationCoverage: '工具评测覆盖率：{value}',
++  evaluationCounts: '已收录 {accepted} · 已剔除 {rejected} · 未改变 {unchanged}',
++  evaluationRetry: '评测待重试（第 {attempts} 次）：{error}',
++  evaluationQueued: '决议已排队，评测完成后刷新查看结果',
 +  migrationRequired: '旧布局需要先运行 /wiki-migrate 完成迁移',
 +  candidateMode: '外部可编辑模式，保存会保留为冲突候选',
 +  indexPending: '正文已保存，等待索引',
@@ -881,7 +1151,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
    // 通用
    loading: '加载中…',
    searching: '搜索中…',
-@@ -86,7 +110,7 @@ const ZH = {
+@@ -86,7 +137,7 @@ const ZH = {
    editDocTitle: '编辑这篇正文（保存即写盘，自动进版本历史）',
    editDocBtn: '✏️ 编辑',
    docEditHintBold: '直接改 Markdown 正文。',
@@ -890,7 +1160,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
    docSavedHint: '✓ 已保存',
    docSaveFail: '保存失败：',
    docDirtyConfirm: '有未保存的改动，确定放弃？',
-@@ -142,7 +166,7 @@ const ZH = {
+@@ -142,7 +193,7 @@ const ZH = {
    schemaSavedHint: '约定已保存 · 自动蒸馏与 agent 的下次加工即按新约定执行 ✅',
    schemaSaveFail: '保存失败：',
    schemaResetFail: '获取默认模板失败：',
@@ -899,7 +1169,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
    schemaHintBold: '这份约定只作用于当前知识库',
    schemaNotExist: ' schema.md 当前不存在（曾被删除），保存后将按编辑框内容创建。',
    // 历史视图
-@@ -208,7 +232,7 @@ const ZH = {
+@@ -208,7 +259,7 @@ const ZH = {
    toastAskAiInserted: '已在新任务页填入问题,发送即让 agent 带检索回答 🤖',
    toastAskAiCopied: '无法自动插入,问题已复制到剪贴板,请在输入框粘贴',
    toastAskAiFail: '插入失败,请手动把问题粘贴到输入框',
@@ -908,10 +1178,37 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
    toastFeedbackAuto: '已交给 agent 后台处理 🤖 修完自动标 [done]（进度见蒸馏队列面板）',
    toastFeedbackExecutorDownInserted: '执行器不可用,处理指令已写入输入框,发送即执行 ⚠️',
    toastFeedbackExecutorDownCopied: '执行器不可用,指令已复制到剪贴板,请粘贴发送',
-@@ -263,6 +287,18 @@ const ZH = {
+@@ -263,6 +314,45 @@ const ZH = {
  }
  
  const EN = {
++  evaluationTitle: 'Knowledge evaluation',
++  evaluationUnassessed: 'Unassessed',
++  evaluationAccepted: 'Admitted',
++  evaluationAnnotated: 'Admitted with process warnings',
++  evaluationRejected: 'Knowledge not admitted',
++  evaluationPending: 'Awaiting knowledge evaluation',
++  evaluationUnavailable: 'Insufficient evidence',
++  evaluationNotApplicable: 'Not applicable',
++  evaluationDetails: 'Evaluation report',
++  evaluationHide: 'Hide report',
++  evaluationTaskReports: 'Task evaluation reports',
++  evaluationEmpty: 'No evaluation reports yet',
++  evaluationMismatch: 'Report does not match this project or candidate. Refresh and retry.',
++  evaluationToolAccuracy: 'Tool accuracy',
++  evaluationResultQuality: 'Result quality',
++  evaluationContentDifference: 'Content difference',
++  evaluationSourceCredibility: 'Source credibility',
++  evaluationCompleteness: 'Completeness',
++  evaluationConsistency: 'Knowledge consistency',
++  evaluationRetrievalQuality: 'Retrieval relevance (model assessment)',
++  evaluationPrecision: 'Measured precision: {value}',
++  evaluationRecall: 'Measured recall: {value}',
++  evaluationModel: 'Judge model: {provider} / {model}',
++  evaluationCoverage: 'Assessed tool coverage: {value}',
++  evaluationCounts: 'Admitted {accepted} · Rejected {rejected} · Unchanged {unchanged}',
++  evaluationRetry: 'Evaluation awaiting retry (attempt {attempts}): {error}',
++  evaluationQueued: 'Decision queued. Refresh after evaluation to see its result.',
 +  migrationRequired: 'Run /wiki-migrate before writing to this legacy layout',
 +  candidateMode: 'External-edit mode. Saves are retained as conflict candidates.',
 +  indexPending: 'Page saved. Indexing is pending.',
@@ -927,7 +1224,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
    loading: 'Loading…',
    searching: 'Searching…',
    cancel: 'Cancel',
-@@ -314,7 +350,7 @@ const EN = {
+@@ -314,7 +404,7 @@ const EN = {
    editDocTitle: 'Edit this page (saves to disk; a revision snapshot is kept)',
    editDocBtn: '✏️ Edit',
    docEditHintBold: 'Edit the Markdown source directly. ',
@@ -936,7 +1233,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
    docSavedHint: '✓ Saved',
    docSaveFail: 'Save failed: ',
    docDirtyConfirm: 'You have unsaved changes. Discard them?',
-@@ -368,7 +404,7 @@ const EN = {
+@@ -368,7 +458,7 @@ const EN = {
    schemaSavedHint: 'Rules saved · auto-distill and the agent\'s next run will use them ✅',
    schemaSaveFail: 'Save failed: ',
    schemaResetFail: 'Failed to load default template: ',
@@ -945,7 +1242,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
    schemaHintBold: 'These rules only apply to the current knowledge base',
    schemaNotExist: ' schema.md does not exist yet (was deleted); saving creates it from the editor.',
    historyPath: '🕐 Revision history of {rel} ({n})',
-@@ -429,7 +465,7 @@ const EN = {
+@@ -429,7 +519,7 @@ const EN = {
    toastAskAiInserted: 'Question filled into the new-task page — send to let the agent answer with retrieval 🤖',
    toastAskAiCopied: 'Could not insert automatically — question copied to clipboard; paste into the composer',
    toastAskAiFail: 'Insert failed — paste the question into the composer manually',
@@ -954,7 +1251,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
    toastFeedbackAuto: 'Handed to a background agent 🤖 marks [done] when fixed (progress in the distill queue panel)',
    toastFeedbackExecutorDownInserted: 'Executor unavailable — instruction written into the composer; send to run ⚠️',
    toastFeedbackExecutorDownCopied: 'Executor unavailable — instruction copied to clipboard; paste and send',
-@@ -528,7 +564,7 @@ let uiWorkspaceSvc = null
+@@ -528,7 +618,7 @@ let uiWorkspaceSvc = null
  let composerScope = null
  /** kb composer 槽随宿主视图渲染出的当前会话 id——「问 AI」用来确认视图已切到目标会话。 */
  let kbLiveSessionId
@@ -963,7 +1260,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
  let kbsCache = null
  async function fetchKbs(force) {
    if (!force && kbsCache && Date.now() - kbsCache.at < 30000) return kbsCache.kbs
-@@ -562,7 +598,7 @@ html[data-dsh-kb-active] [class*="centerCol"] > *:not([data-dsh-kb-view]),
+@@ -562,7 +652,7 @@ html[data-dsh-kb-active] [class*="centerCol"] > *:not([data-dsh-kb-view]),
  html[data-dsh-kb-active] .dshDesktopConversationSurface > *:not([data-dsh-kb-view]){display:none !important}
  html[data-dsh-kb-active] .dsh-kb-view{display:flex;flex-direction:column;height:100%;overflow:hidden}
  html[data-dsh-kb-active] .dsh-kb-view > .kb-trigger{display:none}
@@ -972,7 +1269,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
  .kb-head{display:flex;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid var(--dsw-alias-border-l2);flex:none;background:var(--dsw-alias-bg-layer-2)}
  .kb-title{font-size:15px;font-weight:600;margin:0;display:flex;align-items:center;gap:8px;flex:none;white-space:nowrap}
  .kb-root{font-size:11px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));font-family:var(--ds-font-family-code,ui-monospace,monospace);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
-@@ -592,6 +628,13 @@ html[data-dsh-kb-active] .dsh-kb-view > .kb-trigger{display:none}
+@@ -592,11 +682,26 @@ html[data-dsh-kb-active] .dsh-kb-view > .kb-trigger{display:none}
  .kb-item .at{flex:none;border:0;background:transparent;color:var(--dsw-alias-brand-primary);cursor:pointer;font-size:11px;padding:0 2px;opacity:0}
  .kb-item:hover .at{opacity:1}
  .kb-main{flex:1;min-width:0;overflow:auto;padding:20px 26px}
@@ -986,7 +1283,20 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
  .kb-meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 6px}
  .kb-chip{font-size:11px;line-height:1.6;border-radius:999px;padding:1px 10px;border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary)}
  .kb-chip.title{color:var(--dsw-alias-brand-primary);border-color:color-mix(in srgb,var(--dsw-alias-brand-primary) 35%,var(--dsw-alias-border-l2));font-weight:600}
-@@ -758,7 +801,7 @@ function renderInline(text, nav) {
+ .kb-chip.stale{color:#b7791f;border-color:color-mix(in srgb,#b7791f 45%,var(--dsw-alias-border-l2));background:color-mix(in srgb,#b7791f 8%,transparent)}
+ .kb-docbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:0 0 10px;border-bottom:1px solid var(--dsw-alias-border-l2);margin-bottom:14px}
++.kb-evaluation{margin:0 0 14px;padding:10px;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;color:var(--dsw-alias-label-primary);font-size:13px;overflow-wrap:anywhere}
++.kb-evaluation-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px;font-weight:500}
++.kb-evaluation-dimensions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:8px;margin:8px 0}
++.kb-evaluation-dimension{min-width:0}
++.kb-evaluation-dimension dt{font-weight:500}
++.kb-evaluation-dimension dd{margin:2px 0 0;color:var(--dsw-alias-label-secondary);white-space:pre-wrap}
++.kb-evaluation ul{margin:8px 0;padding-left:18px}
++.kb-evaluation button{white-space:normal}
+ .kb-docpath{font-size:11px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));font-family:var(--ds-font-family-code,ui-monospace,monospace);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ /* markdown 渲染 */
+ .kb-md{font-size:13.5px;line-height:1.85;max-width:860px}
+@@ -758,7 +863,7 @@ function renderInline(text, nav) {
        const target = m[3].trim()
        nodes.push(h('a', {
          className: 'kb-md-wikilink', key: key++, title: t('wikilinkTitle', { t: target }),
@@ -995,7 +1305,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
        }, target))
      } else if (m[5] !== undefined) {
        nodes.push(h('img', { className: 'kb-md-img', key: key++, src: apiFile(normRel(m[6])), alt: m[5], loading: 'lazy' }))
-@@ -874,29 +917,80 @@ function HitLine(props) {
+@@ -874,29 +979,241 @@ function HitLine(props) {
  }
  
  /** 懒加载目录树（一个根节点段，如 wiki / raw）。 */
@@ -1013,40 +1323,201 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
 +      finally { setBusy(false) }
 +    } }, t('loadMore')))
 +}
++const evaluationDimensions = [
++  ['toolAccuracy', 'evaluationToolAccuracy'], ['resultQuality', 'evaluationResultQuality'],
++  ['contentDifference', 'evaluationContentDifference'], ['sourceCredibility', 'evaluationSourceCredibility'],
++  ['completeness', 'evaluationCompleteness'], ['consistency', 'evaluationConsistency'],
++  ['retrievalQuality', 'evaluationRetrievalQuality'],
++]
++function evaluationPercent(value) { return typeof value === 'number' && Number.isFinite(value) ? Math.round(value * 100) + '%' : '—' }
++function evaluationLabel(evaluation) {
++  if (!evaluation || evaluation.status === 'unassessed') return 'evaluationUnassessed'
++  if (evaluation.status === 'pending') return 'evaluationPending'
++  const decision = evaluation.summary && evaluation.summary.decision
++  if (evaluation.status === 'rejected' || decision === 'rejected') return 'evaluationRejected'
++  if (decision === 'accepted_with_annotations') return 'evaluationAnnotated'
++  if (decision === 'accepted') return 'evaluationAccepted'
++  return 'evaluationUnassessed'
++}
++function EvaluationDimensions({ dimensions }) {
++  const h = React.createElement
++  const tt = useT()
++  return h('dl', { className: 'kb-evaluation-dimensions' }, evaluationDimensions.map(([key, label]) => {
++    const result = dimensions && dimensions[key]
++    const score = result && result.status === 'scored' && typeof result.score === 'number' ? String(result.score) + '/100' : tt(result && result.status === 'not_applicable' ? 'evaluationNotApplicable' : 'evaluationUnavailable')
++    return h('div', { className: 'kb-evaluation-dimension', key, 'data-evaluation-dimension': key },
++      h('dt', null, tt(label) + ' · ' + score),
++      result && result.reason && h('dd', null, result.reason))
++  }))
++}
++function EvaluationReportView({ kb, reportId }) {
++  const h = React.createElement
++  const tt = useT()
++  const key = JSON.stringify([kb, reportId])
++  const [state, setState] = React.useState({ key, status: 'loading' })
++  const [retry, setRetry] = React.useState(0)
++  React.useEffect(() => {
++    const controller = new AbortController()
++    setState({ key, status: 'loading' })
++    fetch(`${API}/evaluations/report?kb=${encodeURIComponent(kb)}&reportId=${encodeURIComponent(reportId)}`, { signal: controller.signal })
++      .then(readJson).then((data) => {
++        if (controller.signal.aborted) return
++        if (!data.report || data.report.reportId !== reportId || 'repo-' + data.report.repoId !== kb || !String(data.report.pageId).startsWith('projects/' + kb + '/')) throw Error(tt('evaluationMismatch'))
++        setState({ key, status: 'ok', report: data.report })
++      }).catch((error) => { if (!controller.signal.aborted) setState({ key, status: 'error', error: error.message }) })
++    return () => controller.abort()
++  }, [kb, reportId, retry])
++  if (state.key !== key || state.status === 'loading') return h('div', { className: 'kb-spin', role: 'status' }, tt('loading'))
++  if (state.status === 'error') return h('div', { className: 'kb-err' }, state.error, ' ', h('button', { className: 'kb-btn', onClick: () => setRetry((value) => value + 1) }, tt('retry')))
++  const report = state.report
++  const facts = report.ruleFacts || {}
++  const retrieval = facts.retrieval || {}
++  const assessment = report.assessment || {}
++  const model = report.judge || {}
++  return h('div', { className: 'kb-evaluation', 'data-evaluation-report': reportId },
++    h('div', { className: 'kb-evaluation-head' }, tt('evaluationDetails') + ' · ' + reportId),
++    h('p', null, tt('evaluationModel', model)),
++    h(EvaluationDimensions, { dimensions: assessment.dimensions }),
++    h('p', null, tt('evaluationPrecision', { value: evaluationPercent(retrieval.precision) })),
++    h('p', null, tt('evaluationRecall', { value: evaluationPercent(retrieval.recall) })),
++    h('p', null, tt('evaluationCoverage', { value: evaluationPercent(facts.toolAccuracy && facts.toolAccuracy.coverage) })),
++    assessment.change && h('p', null, assessment.change.effectiveIncrement),
++    h('ul', null, (assessment.findings || []).map((finding, index) => h('li', { key: index }, finding.message))))
++}
++function EvaluationSummaryView({ kb, evaluation }) {
++  const h = React.createElement
++  const tt = useT()
++  const [expanded, setExpanded] = React.useState(false)
++  const summary = evaluation && evaluation.summary
++  const identity = JSON.stringify([kb, summary && summary.reportId])
++  const [expandedIdentity, setExpandedIdentity] = React.useState(identity)
++  const showReport = expanded && expandedIdentity === identity
++  return h('section', { className: 'kb-evaluation', 'aria-label': tt('evaluationTitle') },
++    h('div', { className: 'kb-evaluation-head' },
++      h('span', null, tt(evaluationLabel(evaluation))),
++      summary && h('button', { className: 'kb-btn', 'aria-expanded': showReport, onClick: () => { setExpandedIdentity(identity); setExpanded(!showReport) } }, tt(showReport ? 'evaluationHide' : 'evaluationDetails'))),
++    summary && h(EvaluationDimensions, { dimensions: summary.dimensions }),
++    summary && h('ul', null, (summary.reasons || []).concat(summary.annotations || []).map((reason, index) => h('li', { key: index }, reason))),
++    showReport && h(EvaluationReportView, { key: identity, kb, reportId: summary.reportId }))
++}
++function EvaluationTaskReportsBody({ kb, taskId }) {
++  const h = React.createElement
++  const tt = useT()
++  const key = JSON.stringify([kb, taskId])
++  const [state, setState] = React.useState({ key, items: [], status: 'loading' })
++  const controller = React.useRef(null)
++  const load = (cursor) => {
++    if (controller.current) controller.current.abort()
++    const current = new AbortController()
++    controller.current = current
++    const url = `${API}/evaluations?kb=${encodeURIComponent(kb)}&taskId=${encodeURIComponent(taskId)}` + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '')
++    fetch(url, { signal: current.signal }).then(readJson).then((data) => {
++      if (current.signal.aborted) return
++      if (data.kbId !== kb || (data.items || []).some((item) => item.taskId !== taskId || !String(item.pageId).startsWith('projects/' + kb + '/'))) throw Error(tt('evaluationMismatch'))
++      setState((old) => ({ key, status: 'ok', items: cursor && old.key === key ? old.items.concat(data.items || []) : (data.items || []), cursor: data.nextCursor }))
++    }).catch((error) => { if (!current.signal.aborted) setState((old) => ({ ...old, key, status: 'error', error: error.message })) })
++  }
++  React.useEffect(() => { setState({ key, items: [], status: 'loading' }); load(); return () => { if (controller.current) controller.current.abort() } }, [kb, taskId])
++  if (state.key !== key || state.status === 'loading') return h('div', { className: 'kb-spin', role: 'status' }, tt('loading'))
++  return h('div', null,
++    state.status === 'error' && h('div', { className: 'kb-err' }, state.error, ' ', h('button', { className: 'kb-btn', onClick: () => load() }, tt('retry'))),
++    !state.items.length && h('p', null, tt('evaluationEmpty')),
++    state.items.map((summary) => h('div', { key: summary.reportId }, h('p', null, summary.pageId), h(EvaluationSummaryView, { kb, evaluation: { status: summary.decision === 'rejected' ? 'rejected' : 'assessed', summary } }))),
++    state.cursor && h('button', { className: 'kb-btn', onClick: () => load(state.cursor) }, tt('loadMore')))
++}
++function EvaluationTaskReports({ kb, taskId }) {
++  const h = React.createElement
++  const tt = useT()
++  const [expanded, setExpanded] = React.useState(false)
++  return h('div', null,
++    h('button', { className: 'kb-btn', 'aria-expanded': expanded, onClick: () => setExpanded((value) => !value) }, tt('evaluationTaskReports')),
++    expanded && h(EvaluationTaskReportsBody, { key: JSON.stringify([kb, taskId]), kb, taskId }))
++}
 +function ProjectConflicts({ kb, exclusive, onHint, onChanged }) {
 +  const [state, setState] = React.useState({ items: [] })
 +  const [candidate, setCandidate] = React.useState(null)
 +  const [reason, setReason] = React.useState('')
++  const [busy, setBusy] = React.useState(false)
++  const [pending, setPending] = React.useState(null)
 +  const operation = React.useRef(null)
++  const scope = React.useRef(kb)
++  scope.current = kb
++  const loading = React.useRef(null)
++  const selecting = React.useRef(null)
 +  const url = `${API}/conflicts?kb=${encodeURIComponent(kb)}`
-+  const load = () => fetch(url).then(readJson).then(setState).catch((e) => setState({ items: [], error: e.message }))
-+  React.useEffect(() => { load() }, [kb])
++  const load = () => {
++    if (loading.current) loading.current.abort()
++    const controller = new AbortController()
++    loading.current = controller
++    return fetch(url, { signal: controller.signal }).then(readJson)
++      .then((data) => { if (!controller.signal.aborted && scope.current === kb) setState(data) })
++      .catch((error) => { if (!controller.signal.aborted && scope.current === kb) setState((old) => ({ ...old, error: error.message })) })
++  }
++  React.useEffect(() => {
++    setCandidate(null); setState({ items: [] }); setPending(null); setBusy(false); setReason(''); operation.current = null
++    load()
++    return () => { if (loading.current) loading.current.abort(); if (selecting.current) selecting.current.abort() }
++  }, [kb])
++  React.useEffect(() => {
++    if (!pending || pending.kb !== kb) return
++    const controller = new AbortController()
++    let timer = null
++    const poll = async () => {
++      try {
++        const status = await readJson(await fetch(`${API}/status?kb=${encodeURIComponent(kb)}`, { signal: controller.signal }))
++        if (!Number.isFinite(status.pollMs) || status.pollMs <= 0) throw Error(t('evaluationMismatch'))
++        while (!controller.signal.aborted) {
++          await new Promise((resolve) => { timer = setTimeout(resolve, status.pollMs) })
++          if (controller.signal.aborted) return
++          const current = await readJson(await fetch(`${API}/conflicts/file?kb=${encodeURIComponent(kb)}&candidateId=${encodeURIComponent(pending.candidateId)}`, { signal: controller.signal }))
++          if (controller.signal.aborted || scope.current !== kb) return
++          if (current.state !== 'evaluating' && current.state !== 'pending') { setPending(null); load(); onChanged(); return }
++          await load()
++        }
++      } catch (error) { if (!controller.signal.aborted && scope.current === kb) setState((old) => ({ ...old, error: error.message })) }
++    }
++    poll()
++    return () => { controller.abort(); if (timer !== null) clearTimeout(timer) }
++  }, [kb, pending])
 +  const select = async (item) => {
-+    try { setCandidate(await readJson(await fetch(`${API}/conflicts/file?kb=${encodeURIComponent(kb)}&candidateId=${encodeURIComponent(item.candidateId)}`))) }
-+    catch (e) { onHint(e.message) }
++    if (selecting.current) selecting.current.abort()
++    const controller = new AbortController()
++    selecting.current = controller
++    try {
++      const selected = await readJson(await fetch(`${API}/conflicts/file?kb=${encodeURIComponent(kb)}&candidateId=${encodeURIComponent(item.candidateId)}`, { signal: controller.signal }))
++      if (!controller.signal.aborted && scope.current === kb) setCandidate(selected)
++    } catch (e) { if (!controller.signal.aborted && scope.current === kb) onHint(e.message) }
 +  }
 +  const decide = async (kind) => {
++    if (busy) return
++    setBusy(true)
 +    const decision = { kind, text: kind === 'merge' ? candidate.text : undefined, reason }
++    const candidateId = candidate.candidateId
 +    try {
-+      await readJson(await fetch(`${API}/conflicts/resolve?kb=${encodeURIComponent(kb)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ candidateId: candidate.candidateId, expectedDigest: candidate.currentDigest, operationId: editorOperation(operation, candidate.currentDigest, JSON.stringify(decision)), decision }) }))
++      const response = await fetch(`${API}/conflicts/resolve?kb=${encodeURIComponent(kb)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ candidateId: candidate.candidateId, expectedDigest: candidate.currentDigest, operationId: editorOperation(operation, candidate.currentDigest, JSON.stringify(decision)), decision }) })
++      await readJson(response)
++      if (scope.current !== kb) return
++      if (response.status === 202) { setPending({ kb, candidateId }); onHint(t('evaluationQueued')) }
 +      setCandidate(null); load(); onChanged()
-+    } catch (e) { onHint(e.message) }
++    } catch (e) { if (scope.current === kb) onHint(e.message) }
++    finally { if (scope.current === kb) setBusy(false) }
 +  }
 +  const h = React.createElement
 +  return h('div', { className: 'kb-md' },
 +    h('button', { className: 'kb-btn', onClick: load }, t('refresh')),
++    pending && pending.kb === kb && h('p', { role: 'status' }, t('evaluationPending')),
 +    state.error && h('div', { className: 'kb-err' }, state.error),
 +    state.items.map((item) => h('button', { key: item.candidateId, className: 'kb-item', onClick: () => select(item) }, item.id + ' · ' + item.state)),
-+    h(PageMore, { url, cursor: state.nextCursor, onPage: (page) => setState((old) => ({ ...page, items: old.items.concat(page.items) })) }),
++    h(PageMore, { url, cursor: state.nextCursor, onPage: (page) => { if (scope.current === kb) setState((old) => ({ ...page, items: old.items.concat(page.items) })) } }),
 +    candidate && h('div', null,
 +      h('p', null, candidate.id),
 +      !exclusive && h('p', null, t('externalConfirm')),
-+      h('textarea', { className: 'kb-schema-ta', value: candidate.text, onChange: (event) => setCandidate({ ...candidate, text: event.target.value }) }),
-+      h('input', { className: 'kb-search', placeholder: t('rejectionReason'), value: reason, onChange: (event) => setReason(event.target.value) }),
-+      h('button', { className: 'kb-btn', onClick: () => select(candidate) }, t('refresh')),
-+      h('button', { className: 'kb-btn', onClick: () => decide('accept') }, t('acceptCandidate')),
-+      h('button', { className: 'kb-btn', onClick: () => decide('merge') }, t('mergeCandidate')),
-+      h('button', { className: 'kb-btn danger', disabled: !reason.trim(), onClick: () => decide('reject') }, t('rejectCandidate'))))
++      h('textarea', { className: 'kb-schema-ta', disabled: busy || candidate.state === 'evaluating', value: candidate.text, onChange: (event) => setCandidate({ ...candidate, text: event.target.value }) }),
++      h('input', { className: 'kb-search', disabled: busy, placeholder: t('rejectionReason'), value: reason, onChange: (event) => setReason(event.target.value) }),
++      h('button', { className: 'kb-btn', disabled: busy, onClick: () => select(candidate) }, t('refresh')),
++      h('button', { className: 'kb-btn', disabled: busy || candidate.state === 'evaluating', onClick: () => decide('accept') }, t('acceptCandidate')),
++      h('button', { className: 'kb-btn', disabled: busy || candidate.state === 'evaluating', onClick: () => decide('merge') }, t('mergeCandidate')),
++      h('button', { className: 'kb-btn danger', disabled: busy || candidate.state === 'evaluating' || !reason.trim(), onClick: () => decide('reject') }, t('rejectCandidate'))))
 +}
 +
  function TreeSection(props) {
@@ -1080,7 +1551,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
        .catch(() => setKids((k) => ({ ...k, [rel]: [] })))
    }
  
-@@ -929,6 +1023,7 @@ function TreeSection(props) {
+@@ -929,6 +1246,7 @@ function TreeSection(props) {
          ))
        }
      }
@@ -1088,7 +1559,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
      return rows
    }
  
-@@ -955,7 +1050,7 @@ function RecentUpdates(props) {
+@@ -955,7 +1273,7 @@ function RecentUpdates(props) {
  
    React.useEffect(() => {
      let alive = true
@@ -1097,7 +1568,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
        .then(readJson)
        .then((d) => {
          if (!alive) return
-@@ -1003,12 +1098,12 @@ function DocView(props) {
+@@ -1003,12 +1321,12 @@ function DocView(props) {
    React.useEffect(() => {
      let alive = true
      setState({ status: 'loading' })
@@ -1112,7 +1583,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
  
    if (state.status === 'loading') return h('div', { className: 'kb-spin' }, tt('loading'))
    if (state.status === 'error') return h('div', { className: 'kb-err' }, tt('readFail') + state.message)
-@@ -1023,7 +1118,7 @@ function DocView(props) {
+@@ -1023,7 +1341,7 @@ function DocView(props) {
    const openDel = async () => {
      setDel({ refs: null })
      try {
@@ -1121,15 +1592,16 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
        const hits = (d.hits || []).map((x) => x.rel || x.path || '').filter((x) => x && x !== rel)
        setDel({ refs: Array.from(new Set(hits)) })
      } catch (e) { setDel({ refs: [] }) }
-@@ -1046,6 +1141,7 @@ function DocView(props) {
+@@ -1046,6 +1364,8 @@ function DocView(props) {
  
    return h('div', null,
      meta.length ? h('div', { className: 'kb-meta' }, meta) : null,
++    inWiki && h(EvaluationSummaryView, { key: JSON.stringify([kb, rel, doc.digest]), kb, evaluation: doc.evaluation }),
 +    doc.indexStatus && h('p', { className: 'kb-schema-hint' }, tt(doc.indexStatus === 'failed' ? 'indexFailed' : 'indexPending')),
      h('div', { className: 'kb-docbar' },
        h('span', { className: 'kb-docpath', title: rel }, rel + (doc.size != null ? ' · ' + fmtSize(doc.size) : '') + (doc.mtime ? ' · ' + fmtTime(doc.mtime) : '')),
        h('button', { className: 'kb-btn', onClick: () => onAt(rel) }, tt('docAtAgent')),
-@@ -1053,7 +1149,7 @@ function DocView(props) {
+@@ -1053,7 +1373,7 @@ function DocView(props) {
        inWiki && isMd && props.onEdit ? h('button', { className: 'kb-btn', title: tt('editDocTitle'), onClick: () => props.onEdit(rel) }, tt('editDocBtn')) : null,
        (inWiki || inRaw) && props.onDelete ? h('button', { className: 'kb-btn danger', title: tt('delDocTitle'), onClick: openDel }, tt('delDocBtn')) : null,
        inWiki && isMd ? h('button', { className: 'kb-btn', title: tt('historyTitle'), onClick: () => onNav({ kind: 'history', rel }) }, tt('historyBtn')) : null,
@@ -1138,7 +1610,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
        doc.kind !== 'binary' ? h('a', { className: 'kb-btn', style: { textDecoration: 'none' }, href: apiFile(rel, true), title: tt('downloadTitle') }, tt('downloadBtn')) : null,
        doc.kind === 'binary' ? h('a', { className: 'kb-btn', style: { textDecoration: 'none' }, href: apiFile(rel, true) }, tt('downloadBinary')) : null,
        inRaw ? h('label', { className: 'kb-btn', style: { cursor: 'pointer' }, title: tt('uploadToTitle', { dir: dirOf || 'raw' }) },
-@@ -1072,7 +1168,7 @@ function DocView(props) {
+@@ -1072,7 +1392,7 @@ function DocView(props) {
                del.refs.length > 8 ? h('span', null, '… 共 ' + del.refs.length + ' 处命中') : null),
          h('div', { className: 'kb-modal-acts' },
            h('button', { className: 'kb-btn', onClick: () => setDel(null) }, tt('cancel')),
@@ -1147,7 +1619,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
          ),
        ),
      ),
-@@ -1091,7 +1187,7 @@ function DocView(props) {
+@@ -1091,7 +1411,7 @@ function DocView(props) {
          ),
          h('div', { className: 'kb-modal-acts' },
            h('button', { className: 'kb-btn', onClick: () => setFb(null) }, tt('cancel')),
@@ -1156,7 +1628,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
          ),
        ),
      ),
-@@ -1111,34 +1207,49 @@ function SchemaEditor(props) {
+@@ -1111,34 +1431,49 @@ function SchemaEditor(props) {
    const tt = useT()
    const { kb, kbName, onDone, onHint, onSaved } = props
    const [state, setState] = React.useState({ status: 'loading' })
@@ -1216,7 +1688,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
      } catch (e) { onHint(tt('schemaResetFail') + ((e && e.message) || e)) }
    }
  
-@@ -1147,21 +1258,21 @@ function SchemaEditor(props) {
+@@ -1147,21 +1482,21 @@ function SchemaEditor(props) {
    return h('div', { className: 'kb-schema' },
      h('div', { className: 'kb-docbar' },
        h('span', { className: 'kb-docpath' }, tt('schemaPath', { name: kbName || tt('schemaMainLib') })),
@@ -1243,7 +1715,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
          }
        },
      }),
-@@ -1177,29 +1288,43 @@ function DocEditor(props) {
+@@ -1177,29 +1512,43 @@ function DocEditor(props) {
    const tt = useT()
    const { rel, kb, onDone, onHint, onSaved } = props
    const [state, setState] = React.useState({ status: 'loading' })
@@ -1296,7 +1768,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
    }
  
    if (state.status === 'loading') return h('div', { className: 'kb-spin' }, tt('loading'))
-@@ -1207,17 +1332,17 @@ function DocEditor(props) {
+@@ -1207,17 +1556,17 @@ function DocEditor(props) {
    return h('div', { className: 'kb-schema' },
      h('div', { className: 'kb-docbar' },
        h('span', { className: 'kb-docpath', title: rel }, rel),
@@ -1318,7 +1790,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
          }
        },
      }),
-@@ -1235,9 +1360,9 @@ function TrashView(props) {
+@@ -1235,9 +1584,9 @@ function TrashView(props) {
  
    const load = React.useCallback(() => {
      setState((s) => ({ ...s, status: 'loading' }))
@@ -1330,7 +1802,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
        .catch((e) => setState({ status: 'error', message: String((e && e.message) || e) }))
    }, [kb])
    React.useEffect(() => { load() }, [load])
-@@ -1245,8 +1370,8 @@ function TrashView(props) {
+@@ -1245,8 +1594,8 @@ function TrashView(props) {
    const act = async (kind, it) => {
      if (kind === 'purge' && !window.confirm(tt('trashPurgeConfirm', { name: it.rel }))) return
      try {
@@ -1341,7 +1813,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
        }))
        onHint(kind === 'restore' ? tt('trashRestoredHint', { rel: it.rel }) : tt('trashPurgedHint', { rel: it.rel }))
        if (onChanged) onChanged()
-@@ -1257,7 +1382,7 @@ function TrashView(props) {
+@@ -1257,7 +1606,7 @@ function TrashView(props) {
    const purgeAll = async () => {
      if (!window.confirm(tt('trashPurgeAllConfirm', { n: state.items.length }))) return
      try {
@@ -1350,7 +1822,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
          method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
        }))
        onHint(tt('trashPurgedAllHint', { n: state.items.length }))
-@@ -1275,6 +1400,7 @@ function TrashView(props) {
+@@ -1275,6 +1624,7 @@ function TrashView(props) {
        h('button', { className: 'kb-btn', onClick: load }, tt('refresh')),
        state.items.length ? h('button', { className: 'kb-btn danger', onClick: purgeAll }, tt('trashPurgeAllBtn')) : null,
      ),
@@ -1358,7 +1830,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
      state.items.length === 0 ? h('div', { className: 'kb-empty' }, tt('trashEmpty')) : null,
      state.items.map((it) => h('div', { key: it.entry, className: 'kb-docbar' },
        h('span', { className: 'kb-docpath', title: it.entry }, it.rel),
-@@ -1296,16 +1422,16 @@ function HistoryView(props) {
+@@ -1296,16 +1646,16 @@ function HistoryView(props) {
  
    const load = React.useCallback(() => {
      setState({ status: 'loading' })
@@ -1378,7 +1850,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
        setViewing({ ts, text: d.text })
      } catch (e) { onHint(tt('historyReadFail') + ((e && e.message) || e)) }
    }
-@@ -1313,9 +1439,9 @@ function HistoryView(props) {
+@@ -1313,9 +1663,9 @@ function HistoryView(props) {
    const restore = async (ts) => {
      if (!window.confirm(tt('historyRestoreConfirm', { rel, ts: ts.slice(0, 15) }))) return
      try {
@@ -1390,7 +1862,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
        }))
        onHint(tt('historyRestoredHint'))
        onRestored()
-@@ -1336,6 +1462,7 @@ function HistoryView(props) {
+@@ -1336,6 +1686,7 @@ function HistoryView(props) {
        h('button', { className: 'kb-btn', onClick: () => onNav({ kind: 'doc', rel }) }, tt('historyBack')),
        h('button', { className: 'kb-btn', onClick: load }, tt('refresh')),
      ),
@@ -1398,7 +1870,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
      state.items.length === 0 ? h('div', { className: 'kb-empty' }, tt('historyEmpty')) : null,
      viewing ? h('div', null,
        h('div', { className: 'kb-docbar' },
-@@ -1367,21 +1494,22 @@ function SearchView(props) {
+@@ -1367,21 +1718,22 @@ function SearchView(props) {
    React.useEffect(() => {
      let alive = true
      setState({ status: 'loading' })
@@ -1424,7 +1896,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
      hits.map((hit, i) => h('div', { className: 'kb-hit', key: i },
        h('button', { className: 'kb-hit-file', onClick: () => onNav({ kind: 'doc', rel: hit.rel }) }, '📄', hit.rel),
        h('button', { className: 'kb-item', style: { width: 'auto', display: 'inline-flex', marginLeft: 8, padding: '0 6px', fontSize: 11 }, onClick: () => onAt(hit.rel) }, '@'),
-@@ -1468,12 +1596,12 @@ function QueueView(props) {
+@@ -1468,14 +1820,17 @@ function QueueView(props) {
        h('div', { className: 'kb-q-main' },
          h('div', { className: 'kb-q-name' },
            h('span', { className: `kb-chip ${it.status}` }, qStatusLabel(tt, it.status)),
@@ -1438,8 +1910,22 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
 +          kbName(it.kbId)}] ${it.rel || it.name || it.id}`),
          it.note ? h('div', { className: `kb-q-note${it.status === 'failed' ? ' err' : ''}`, title: it.error || it.note }, it.note || it.error) : null,
          it.error && it.note ? h('div', { className: 'kb-q-note err', title: it.error }, it.error) : null,
++        it.knowledgeSummary && h('div', { className: 'kb-q-note' }, tt('evaluationCounts', { accepted: it.knowledgeSummary.accepted + it.knowledgeSummary.annotated, rejected: it.knowledgeSummary.rejected, unchanged: it.knowledgeSummary.unchanged })),
++        it.evaluationRetry && h('div', { className: 'kb-q-note' }, tt('evaluationRetry', { attempts: it.evaluationRetry.attempts, error: it.evaluationRetry.errorCode })),
++        it.taskId && h(EvaluationTaskReports, { kb: it.kbId, taskId: it.taskId }),
        ),
-@@ -1550,7 +1678,7 @@ function insertComposerText(composerScope, sessionId, input, text) {
+       h('div', { className: 'kb-q-side' },
+         h('span', { className: 'kb-q-time' }, it.finishedAt || it.startedAt ? fmtTime(Date.parse(it.finishedAt || it.startedAt)) : ''),
+@@ -1484,7 +1839,7 @@ function QueueView(props) {
+             ? h('button', { className: 'kb-btn', onClick: () => onNav({ kind: 'doc', rel: it.pages[0] }) }, tt('qViewOutput')) : null,
+           it.sessionId && (it.status === 'running' || it.status === 'done' || it.status === 'failed')
+             ? h('button', { className: 'kb-btn', onClick: () => openKbSession(it.sessionId, onHint) }, tt('openSession')) : null,
+-          (it.status === 'failed' || it.status === 'done' || it.status === 'skipped')
++          (it.retryable ?? (it.status === 'failed' || it.status === 'done' || it.status === 'skipped'))
+             ? h('button', { className: 'kb-btn', onClick: () => onAction('retry', { id: it.id }) }, tt('retry')) : null,
+           it.status === 'queued' ? h('button', { className: 'kb-btn', onClick: () => onAction('cancel', { id: it.id }) }, tt('cancel')) : null,
+         ),
+@@ -1550,7 +1905,7 @@ function insertComposerText(composerScope, sessionId, input, text) {
  let kbRootCache = null // { root, at }
  async function fetchKbRoot() {
    if (kbRootCache && Date.now() - kbRootCache.at < 60000) return kbRootCache.root
@@ -1448,7 +1934,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
    if (root) kbRootCache = { root, at: Date.now() }
    return root
  }
-@@ -1829,10 +1957,8 @@ function mountKbView(RDClient) {
+@@ -1829,10 +2184,8 @@ function mountKbView(RDClient) {
    }
    const waitObserver = new MutationObserver(tryPlace)
    waitObserver.observe(document.body, { childList: true, subtree: true })
@@ -1459,7 +1945,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
      waitObserver.disconnect()
      try { if (root) root.unmount() } catch {}
      try { if (container) container.remove() } catch {}
-@@ -1875,14 +2001,6 @@ html[data-dsh-kb-active] .dsh-kb-entry{background:var(--dsw-active,rgba(128,128,
+@@ -1875,14 +2228,6 @@ html[data-dsh-kb-active] .dsh-kb-entry{background:var(--dsw-active,rgba(128,128,
    }
    applyLabel()
    entry.addEventListener('click', () => { if (kbOpen) kbOpen() })
@@ -1474,7 +1960,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
    // 语言切换时刷新 DOM 入口文案：apply 里 ctx.locale.subscribe(notifyLocale) → localeListeners 回调 applyLabel
    localeListeners.add(applyLabel)
    let root
-@@ -1901,10 +2019,8 @@ html[data-dsh-kb-active] .dsh-kb-entry{background:var(--dsw-active,rgba(128,128,
+@@ -1901,10 +2246,8 @@ html[data-dsh-kb-active] .dsh-kb-entry{background:var(--dsw-active,rgba(128,128,
    }
    const waitObserver = new MutationObserver(() => tryPlace())
    waitObserver.observe(document.body, { childList: true, subtree: true })
@@ -1485,7 +1971,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
      waitObserver.disconnect()
      rootObserver.disconnect()
      localeListeners.delete(applyLabel)
-@@ -2061,27 +2177,32 @@ function KbPage() {
+@@ -2061,27 +2404,32 @@ function KbPage() {
    const [query, setQuery] = React.useState('')
    const [error, setError] = React.useState(null)
    const [toast, setToast] = React.useState(null)
@@ -1523,7 +2009,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
  
    const queueAction = async (op, body) => {
      try {
-@@ -2101,12 +2222,12 @@ function KbPage() {
+@@ -2101,12 +2449,12 @@ function KbPage() {
      setError(null)
      fetch(`${API}/status?kb=${encodeURIComponent(kbId)}`)
        .then(readJson)
@@ -1538,7 +2024,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
    }, [open, kbId])
    React.useEffect(() => { activeKbId = kbId }, [kbId])
  
-@@ -2122,7 +2243,8 @@ function KbPage() {
+@@ -2122,7 +2470,8 @@ function KbPage() {
  
    const showHint = (msg) => {
      setToast(msg)
@@ -1548,7 +2034,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
    }
  
    const atRel = (rel) => {
-@@ -2160,23 +2282,16 @@ function KbPage() {
+@@ -2160,23 +2509,16 @@ function KbPage() {
    }
  
    // 页面反馈:记录进本库 wiki/meta/feedback.md;勾选自动处理时由后台会话执行,执行器缺席降级为写入输入框
@@ -1578,7 +2064,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
    }
  
    const upload = async (dir, files) => {
-@@ -2206,7 +2321,7 @@ function KbPage() {
+@@ -2206,7 +2548,7 @@ function KbPage() {
      try {
        await readJson(await fetch(`${API}/kb/delete`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: k.id }) }))
        fetchKbs(true).then((l) => setKbs(l || []))
@@ -1587,7 +2073,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
        setReloadTick((tk) => tk + 1)
        showHint(tt('toastDelDone', { name: k.name }))
      } catch (e) { showHint(tt('toastDelFail') + ((e && e.message) || e)) }
-@@ -2270,9 +2385,9 @@ function KbPage() {
+@@ -2270,9 +2612,9 @@ function KbPage() {
      if (n.kind === 'search') setQuery(n.q)
    }
  
@@ -1599,7 +2085,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
        showHint(tt('deletedHint'))
        setReloadTick((tk) => tk + 1)
        setNav({ kind: 'doc', rel: 'index.md' })
-@@ -2314,6 +2429,8 @@ function KbPage() {
+@@ -2314,6 +2656,8 @@ function KbPage() {
          }),
          h('button', { className: 'kb-btn', title: tt('askAiTitle'), onClick: askAi }, tt('askAiBtn')),
          h('span', { className: 'kb-root', title: status && status.root }, status && status.root ? status.root : ''),
@@ -1608,7 +2094,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
          queueBtn,
          h('label', { className: 'kb-btn primary', style: { cursor: 'pointer' }, title: tt('uploadTitle') },
            tt('uploadBtn'),
-@@ -2322,7 +2439,7 @@ function KbPage() {
+@@ -2322,7 +2666,7 @@ function KbPage() {
              onChange: (e) => { const fs = Array.from(e.target.files || []); e.target.value = ''; if (fs.length) upload(uploadTargetDir(), fs) },
            }),
          ),
@@ -1617,7 +2103,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
          h('button', { className: 'kb-btn', onClick: () => setOpen(false) }, tt('close')),
        ),
        h('div', { className: 'kb-body' },
-@@ -2330,26 +2447,25 @@ function KbPage() {
+@@ -2330,26 +2674,25 @@ function KbPage() {
            h('div', { className: 'kb-kbrow' },
              h('select', {
                className: 'kb-kbsel', value: kbs ? kbId : '', title: tt('switchKb'), 'aria-label': tt('switchKbAria'),
@@ -1649,7 +2135,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
            !error && nav.kind === 'history' && h(HistoryView, { rel: nav.rel, kb: kbId, onNav, onHint: showHint, onRestored: () => setReloadTick((tk) => tk + 1) }),
            !error && nav.kind === 'schema-edit' && h(SchemaEditor, {
              kb: kbId, kbName: curKb && curKb.name, onHint: showHint,
-@@ -2364,8 +2480,8 @@ function KbPage() {
+@@ -2364,8 +2707,8 @@ function KbPage() {
  
            !error && nav.kind === 'trash' && h(TrashView, {
              kb: kbId, onNav, onHint: showHint, onChanged: () => setReloadTick((tk) => tk + 1),
@@ -1660,7 +2146,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
          ),
        ),
      ),
-@@ -2419,7 +2535,7 @@ module.exports = {
+@@ -2419,7 +2762,7 @@ module.exports = {
            // 语言切换由 locale 服务回调 notifyLocale：自增 localeVersion（驱动 useT/useSyncExternalStore 重渲染）
            // + 通知 localeListeners（DOM 入口 applyLabel 等）。必须以方法调用 ctx.locale.subscribe(fn) 触发，
            // 裸赋值 localeSubscribe = ctx.locale.subscribe 会丢 this、回调时 this.listeners 抛 TypeError（0.7.7 回归）。
@@ -1669,7 +2155,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
            // 立即通知一次：让已挂载的 DOM 入口和 CSS 变量用 bound（而非兜底词典）刷新
            notifyLocale()
          }
-@@ -2446,20 +2562,6 @@ module.exports = {
+@@ -2446,20 +2789,6 @@ module.exports = {
        }
      } catch (e) { console.error('[dsh-kb] sidebar entry:', e) }
  
@@ -1691,7 +2177,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..6f1f199f5f496620a7e7eedcc833dc85
      try {
        composerScope = null
 diff --git a/scripts/build-client.mjs b/scripts/build-client.mjs
-index 7020e110859f3c97458af3de6fb2119c15efbabe..af066b39ab327e31693005955cf5f60377864622 100644
+index 7020e110859f3c97458af3de6fb2119c15efbabe..a508a037bae999a6345f635e1c2cd208dc194ddf 100644
 --- a/scripts/build-client.mjs
 +++ b/scripts/build-client.mjs
 @@ -14,7 +14,7 @@ const here = dirname(fileURLToPath(import.meta.url))

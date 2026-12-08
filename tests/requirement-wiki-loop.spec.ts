@@ -258,6 +258,8 @@ test('A survives a Host crash and B receives its merged code and Wiki in a real 
       true,
     )
     const taskA = awaiting.task.id
+    const beforeMerge = await host.rpc('inspect', { taskId: taskA })
+    expect(beforeMerge.judgedTaskIds).not.toContain(taskA)
     const pr = await host.rpc('merge')
     const mergedEvent = JSON.stringify({
       action: 'closed',
@@ -282,6 +284,11 @@ test('A survives a Host crash and B receives its merged code and Wiki in a real 
         ).status,
       ).toBe(202)
     await host.wait((message) => message.type === 'index-failed')
+    const evaluated = await host.rpc('inspect', { taskId: taskA })
+    expect(
+      evaluated.judgedTaskIds.filter((id: string) => id === taskA),
+    ).toHaveLength(1)
+    expect(evaluated.evaluationReports).toHaveLength(1)
     const exit = once(host.child, 'exit')
     host.child.kill('SIGKILL')
     await exit
@@ -293,6 +300,16 @@ test('A survives a Host crash and B receives its merged code and Wiki in a real 
         message.task.state === 'completed',
     )
     const a = await host.rpc('inspect', { taskId: taskA })
+    expect(a.judgedTaskIds.filter((id: string) => id === taskA)).toHaveLength(0)
+    expect(
+      a.evaluationReports.map(
+        (report: { reportId: string }) => report.reportId,
+      ),
+    ).toEqual(
+      evaluated.evaluationReports.map(
+        (report: { reportId: string }) => report.reportId,
+      ),
+    )
     const changes = a.pages.filter((row: any) => row.id.includes('/changes/'))
     expect(changes).toHaveLength(1)
     expect(

@@ -10,30 +10,16 @@
       "branch": "main",
       "localPath": "C:/path/to/repository",
       "checks": {
-        "compile": [
-          "pnpm",
-          "run",
-          "build"
-        ],
-        "unit": [
-          "pnpm",
-          "exec",
-          "vitest",
-          "run",
-          "--passWithNoTests=false"
-        ],
+        "compile": ["pnpm", "run", "build"],
+        "unit": ["pnpm", "exec", "vitest", "run", "--passWithNoTests=false"],
         "timeoutMs": 300000,
         "outputBytes": 65536,
         "graceMs": 10000
       },
-      "documents": [
-        "README.md"
-      ]
+      "documents": ["README.md"]
     }
   ],
-  "operatorSessionIds": [
-    "replace-with-owner-only-session-id"
-  ],
+  "operatorSessionIds": ["replace-with-owner-only-session-id"],
   "webhook": {
     "path": "/lylflow/github",
     "secretRef": "LYLFLOW_WEBHOOK_SECRET",
@@ -47,9 +33,7 @@
     "credentialRef": "LYLFLOW_GITHUB_TOKEN",
     "apiUrl": "https://api.github.com",
     "maxBytes": 1048576,
-    "sourceIds": [
-      "github-primary"
-    ],
+    "sourceIds": ["github-primary"],
     "issueWatch": {
       "enabled": false,
       "intervalMs": 60000,
@@ -84,13 +68,30 @@
     "sqliteCacheKiB": 4096
   },
   "agentPreset": "standard",
-  "implementationTools": [
-    "pwsh",
-    "read",
-    "write",
-    "edit"
-  ],
+  "implementationTools": ["pwsh", "read", "write", "edit"],
   "exclusiveWiki": true,
+  "evaluation": {
+    "version": 1,
+    "thresholds": {
+      "resultQuality": 90,
+      "sourceCredibility": 90,
+      "completeness": 80,
+      "consistency": 90
+    },
+    "warningBelow": {
+      "toolAccuracy": 80,
+      "retrievalQuality": 80
+    },
+    "timeoutMs": 120000,
+    "infraRetries": 2,
+    "inputBytes": 524288,
+    "reportBytes": 65536,
+    "traceCalls": 1000,
+    "traceBytes": 4194304,
+    "relatedPages": 4,
+    "referenceBytes": 1048576,
+    "referenceEntries": 1000
+  },
   "wikiWeb": {
     "access": "local-owner",
     "singleOwner": true
@@ -105,12 +106,7 @@
     "scanFilesPerBatch": 32,
     "scanBytesPerBatch": 1048576,
     "operationTimeoutMs": 30000,
-    "allowedUploadExtensions": [
-      ".md",
-      ".txt",
-      ".json",
-      ".log"
-    ]
+    "allowedUploadExtensions": [".md", ".txt", ".json", ".log"]
   },
   "wikiDisclosure": {
     "overviewBytes": 6000,

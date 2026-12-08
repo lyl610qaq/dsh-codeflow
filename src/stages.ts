@@ -24,7 +24,7 @@ import {
 } from './verify.ts'
 import { LylflowError } from './error.ts'
 import type { Wiki } from './wiki/provider.ts'
-import type { WikiIndex } from './wiki/vector-index.ts'
+import { WikiIndex } from './wiki/vector-index.ts'
 import { archive, projectRules } from './wiki/project.ts'
 import { digest } from './ids.ts'
 import { readMergeEvidence } from './github/merge-evidence.ts'
@@ -36,6 +36,20 @@ import { compileRepositoryWiki } from './wiki/compiler.ts'
 import { WikiSnapshots } from './wiki/snapshots.ts'
 import { createWikiReader } from './wiki/read-tool.ts'
 import { commitImplementation } from './host-commit.ts'
+import { EvaluationStore } from './evaluation/store.ts'
+import { EvaluationAdmission } from './evaluation/admission.ts'
+import { createJudge } from './evaluation/judge.ts'
+import {
+  compileWikiPage,
+  KnowledgeResult,
+  knowledgeSummary,
+} from './wiki/compile.ts'
+import {
+  recordRetrieval,
+  buildDisclosureSnapshot,
+} from './evaluation/retrieval.ts'
+import { startImport } from './wiki/init.ts'
+import { createConflictEvaluator } from './evaluation/conflicts.ts'
 
 const Plan = z.object({
   kind: z.enum(['planned', 'clarification']),
@@ -226,54 +240,63 @@ export function createStages(
             'WIKI_SNAPSHOT_STALE',
             'Pinned task snapshot is unavailable',
           )
-        if (!snapshot)
-          snapshot = await compileRepositoryWiki(
-            await gitFor(task),
-            task.target.repoId,
-            repo(task).knowledgeManifest!,
-            worktree.baseCommit,
-            wiki,
+        if (!snapshot) {
+          await startImport(store, task.target.repoId, repo(task))
+          wikiInput =
+            'No admitted Wiki snapshot is available yet; inspect the task code baseline directly.'
+        } else {
+          snapshots.retain(snapshot.snapshotId, task.id)
+          if (!task.evidence.wikiSnapshotId)
+            checkpoint(task, { wikiSnapshotId: snapshot.snapshotId })
+          disclosure = createWikiReader(
+            snapshots,
+            snapshot,
             config.wikiDisclosure,
-            signal,
-          )
-        snapshots.retain(snapshot.snapshotId, task.id)
-        if (!task.evidence.wikiSnapshotId)
-          checkpoint(task, { wikiSnapshotId: snapshot.snapshotId })
-        disclosure = createWikiReader(
-          snapshots,
-          snapshot,
-          config.wikiDisclosure,
-          worktree.baseCommit,
-          store.get(
-            'wiki-disclosure-usage',
-            task.id,
-            z.object({
-              reads: z.number().int().nonnegative(),
-              bytes: z.number().int().nonnegative(),
-            }),
-          ) ?? { reads: 0, bytes: 0 },
-          (usage) => store.put('wiki-disclosure-usage', task.id, usage),
-        )
-        wikiInput = JSON.stringify(
-          await disclosure.read(
-            {
-              pageId:
-                'projects/repo-' +
-                task.target.repoId +
-                '/concepts/project-overview',
-              lineCount: 10000,
+            worktree.baseCommit,
+            store.get(
+              'wiki-disclosure-usage',
+              task.id,
+              z.object({
+                reads: z.number().int().nonnegative(),
+                bytes: z.number().int().nonnegative(),
+              }),
+            ) ?? { reads: 0, bytes: 0 },
+            (usage) => store.put('wiki-disclosure-usage', task.id, usage),
+            (request, result) => {
+              captureRetrieval(task, phase, () =>
+                buildDisclosureSnapshot(
+                  task.target.repoId,
+                  worktree.baseCommit,
+                  request,
+                  result,
+                  snapshot.pages.find((page) => page.pageId === result.pageId)!
+                    .digest,
+                ),
+              )
             },
-            true,
-          ),
-        )
+          )
+          wikiInput = JSON.stringify(
+            await disclosure.read(
+              {
+                pageId:
+                  'projects/repo-' +
+                  task.target.repoId +
+                  '/concepts/project-overview',
+                lineCount: 10000,
+              },
+              true,
+            ),
+          )
+        }
       } else {
-        wikiInput = JSON.stringify(
-          await index.search(
-            task.target.repoId,
-            task.input.title + '\n' + task.input.body,
-            signal,
-          ),
+        const retrieved = await index.searchWithSnapshot(
+          task.target.repoId,
+          task.input.title + '\n' + task.input.body,
+          signal,
+          { baselineSha: worktree.baseCommit, purpose: 'requirement' },
         )
+        wikiInput = JSON.stringify(retrieved.pages)
+        captureRetrieval(task, phase, () => retrieved.snapshot)
       }
       const result = await runChild(
         ctx,
@@ -300,11 +323,27 @@ export function createStages(
             phase,
           }),
         disclosure,
+        {
+          repoId: task.target.repoId,
+          taskId: task.id,
+          attemptId: wikiAttempt(task, phase),
+          phase,
+          store: evaluations,
+        },
       )
       return { result, worktree }
     } finally {
       await handle.dispose()
     }
+  }
+  const evaluations =
+    wiki.admission?.store ?? new EvaluationStore(store, config.evaluation)
+  wiki.admission ??= new EvaluationAdmission(
+    evaluations,
+    () => config.evaluation,
+  )
+  function judge(task: Task) {
+    return createJudge(ctx, config, repo(task).localPath)
   }
   async function writePage(
     task: Task,
@@ -313,103 +352,128 @@ export function createStages(
     path: string,
     signal: AbortSignal,
   ) {
-    if (wiki.catalog) await wiki.catalog.writable(task.target.repoId)
-    const rules = await projectRules(
-      config.wikiRoot,
-      task.target.repoId,
-      config.limits.contextBytes,
-    )
-    await archive(
-      config.wikiRoot,
-      task.target.repoId,
-      'rules/' + digest(rules) + '.md',
-      rules,
-    )
-    const id = 'projects/repo-' + task.target.repoId + '/' + path
-    const inputDigest = digest(JSON.stringify([source, body, rules]))
-    const cache = store.get(
-      'compilations',
-      id,
-      z.object({
-        inputDigest: z.string(),
-        summary: z.string(),
-        expected: z.string().optional(),
-        written: z.string().optional(),
-      }),
-    )
-    if (cache?.inputDigest === inputDigest && cache.written) {
-      const current = await wiki.read(id)
-      if (current?.digest === cache.written) return id
-    }
-    let candidate =
-      cache?.inputDigest === inputDigest
-        ? { ...cache, expected: cache.written ?? cache.expected }
-        : undefined
-    if (!candidate) {
-      const expected = store.get('managed-pages', id, z.string())
-      const handle = await parent(task, signal)
-      try {
-        const result = z.object({ summary: z.string() }).parse(
-          await runChild(
-            ctx,
-            handle.agent,
-            repo(task).localPath,
-            'planning',
-            'Compile a Wiki page using these rules. Include Markdown headings and source citations, and use project-local links.\n' +
-              rules +
-              '\nSource ' +
-              source +
-              '\n' +
-              body,
-            completedSchema,
-            config,
-            repo(task).checks,
-            signal,
-            undefined,
-            (childId) =>
-              store.put('task-sessions', childId, {
-                taskId: task.id,
-                parentId: handle.agent.id,
-                phase: 'wiki',
-              }),
-          ),
-        )
-        candidate = { inputDigest, summary: result.summary, expected }
-        store.put('compilations', id, candidate)
-      } finally {
-        await handle.dispose()
-      }
-    }
-    const result = await wiki.writeIfRevision(
-      id,
-      candidate.expected,
-      task.input.title,
-      candidate.summary + '\n\nSource ' + source,
-      digest(JSON.stringify([id, candidate.inputDigest])),
-      undefined,
-      false,
+    const result = await compileWikiPage(
+      { task, source, body, path },
+      compilationDeps(task),
       signal,
     )
-    if (result.kind === 'conflict') {
-      wiki.linkConflict(task.target.repoId, result.candidateId, task.id)
-      checkpoint(task, { wikiConflict: result.candidateId })
-      throw new LylflowError(
-        'WIKI_CONFLICT',
-        'Page conflict candidate ' + result.candidateId,
+    updateKnowledgeSummary(task)
+    return result.outcome === 'rejected' ? undefined : result.pageId
+  }
+  function compilationDeps(task: Task): Parameters<typeof compileWikiPage>[1] {
+    return {
+      wiki,
+      index: repo(task).knowledgeManifest
+        ? new WikiIndex(
+            store,
+            { read: (id) => wiki.read(id, true) },
+            index.provider,
+            index.limits,
+          )
+        : index,
+      evaluations,
+      judge: judge(task),
+      config,
+      async compile(prompt, compileSignal) {
+        const handle = await parent(task, compileSignal)
+        try {
+          return z
+            .object({ summary: z.string() })
+            .parse(
+              await runChild(
+                ctx,
+                handle.agent,
+                repo(task).localPath,
+                'planning',
+                prompt,
+                completedSchema,
+                config,
+                repo(task).checks,
+                compileSignal,
+                undefined,
+                (childId) =>
+                  store.put('task-sessions', childId, {
+                    taskId: task.id,
+                    parentId: handle.agent.id,
+                    phase: 'wiki',
+                  }),
+                undefined,
+                {
+                  repoId: task.target.repoId,
+                  taskId: task.id,
+                  attemptId: wikiAttempt(task, 'wiki'),
+                  phase: 'wiki',
+                  store: evaluations,
+                },
+              ),
+            ).summary
+        } finally {
+          await handle.dispose()
+        }
+      },
+      async readSource() {
+        throw new LylflowError(
+          'EVALUATION_SOURCE',
+          'Source is absent from the fixed compilation input',
+        )
+      },
+    }
+  }
+  function updateKnowledgeSummary(task: Task) {
+    function* results() {
+      let cursor = ''
+      for (;;) {
+        const rows = store.page(
+          'evaluation-results:' + task.target.repoId + ':' + task.id,
+          cursor,
+          config.limits.pageRows,
+          config.limits.pageBytes,
+        )
+        if (!rows.length) return
+        for (const row of rows) {
+          cursor = row.id
+          yield KnowledgeResult.parse(row.value)
+        }
+      }
+    }
+    checkpoint(task, { knowledgeSummary: knowledgeSummary(results()) })
+  }
+  function wikiAttempt(task: Task, phase: string) {
+    const key = task.id + ':' + phase + ':' + task.attempts
+    let id = store.get('execution-attempts', key, z.string())
+    if (!id) {
+      id = randomUUID()
+      store.put('execution-attempts', key, id)
+    }
+    return id
+  }
+  function captureRetrieval(
+    task: Task,
+    phase: 'planning' | 'implementing',
+    snapshot: () => import('./evaluation/retrieval.ts').RetrievalSnapshot,
+  ) {
+    try {
+      recordRetrieval(
+        evaluations,
+        {
+          repoId: task.target.repoId,
+          taskId: task.id,
+          attemptId: wikiAttempt(task, phase),
+          phase,
+        },
+        snapshot(),
+      )
+    } catch (error) {
+      store.put('evaluation-retrieval-gaps', task.id, {
+        status: 'partial',
+        reason:
+          'Actual retrieval capture exceeded its budget or could not be persisted',
+      })
+      ctx.logger.warn(
+        'Lylflow retrieval capture is incomplete',
+        error instanceof LylflowError ? error.code : 'EVALUATION_CAPTURE',
       )
     }
-    store.transaction(() => {
-      store.put('managed-pages', id, result.digest)
-      store.put('compilations', id, { ...candidate, written: result.digest })
-      store.put('page-evidence', id, {
-        source,
-        sourceDigest: digest(body),
-        merge: task.evidence.merge,
-        prNumber: task.evidence.prNumber,
-        verification: task.evidence.verification,
-      })
-    })
-    return id
   }
 
   return {
@@ -587,6 +651,18 @@ export function createStages(
         await wiki.catalog.writable(task.target.repoId).catch((error) => {
           if (!task.evidence.wikiMigration) throw error
         })
+      if (task.evidence.evaluatedResolution) {
+        const resolved = await createConflictEvaluator(
+          compilationDeps(task),
+        ).resumeEvaluatedResolution(task, signal)
+        updateKnowledgeSummary(task)
+        if (task.evidence.wikiSource) {
+          return {
+            kind: 'advance',
+            evidence: { pages: resolved.written ? [resolved.pageId] : [] },
+          }
+        }
+      }
       if (task.evidence.wikiMigration) {
         if (!wiki.catalog)
           throw new LylflowError('MIGRATION', 'Project catalog is unavailable')
@@ -692,7 +768,7 @@ export function createStages(
           relative,
           signal,
         )
-        return { kind: 'advance', evidence: { pages: [id] } }
+        return { kind: 'advance', evidence: { pages: id ? [id] : [] } }
       }
       const git = await gitFor(task)
       if (repo(task).knowledgeManifest) {
@@ -709,6 +785,7 @@ export function createStages(
           wiki,
           config.wikiDisclosure,
           signal,
+          { task, config, wiki, index, evaluations, judge: judge(task) },
         )
         return {
           kind: 'advance',
@@ -732,7 +809,21 @@ export function createStages(
             : await fetchBase(port, config, repo(task), task.id, token, signal)
         checkpoint(task, { importCommit: commit })
         const pages = z.array(z.string()).parse(task.evidence.pages ?? [])
-        for (const path of repo(task).documents.slice(pages.length)) {
+        const progress = z
+          .object({
+            documents: z.array(z.string()),
+            commit: z.string(),
+            nextIndex: z.number().int().nonnegative(),
+          })
+          .parse(
+            task.evidence.importProgress ?? {
+              documents: [...repo(task).documents],
+              commit,
+              nextIndex: 0,
+            },
+          )
+        checkpoint(task, { importProgress: progress })
+        for (const path of progress.documents.slice(progress.nextIndex)) {
           signal.throwIfAborted()
           if (
             path.startsWith('/') ||
@@ -750,16 +841,20 @@ export function createStages(
             'repository/' + commit + '/' + path,
             body,
           )
-          pages.push(
-            await writePage(
-              task,
-              commit + ':' + path,
-              body,
-              'sources/' + digest(path),
-              signal,
-            ),
+          const acceptedPage = await writePage(
+            task,
+            commit + ':' + path,
+            body,
+            'sources/' + digest(path),
+            signal,
           )
-          checkpoint(task, { importCommit: commit, pages: [...pages] })
+          if (acceptedPage) pages.push(acceptedPage)
+          progress.nextIndex++
+          checkpoint(task, {
+            importCommit: commit,
+            pages: [...pages],
+            importProgress: progress,
+          })
         }
         return { kind: 'advance', evidence: { importCommit: commit, pages } }
       }
@@ -775,7 +870,7 @@ export function createStages(
         'changes/' + task.id,
         signal,
       )
-      return { kind: 'advance', evidence: { pages: [id] } }
+      return { kind: 'advance', evidence: { pages: id ? [id] : [] } }
     },
     async indexing(task, signal) {
       signal.throwIfAborted()

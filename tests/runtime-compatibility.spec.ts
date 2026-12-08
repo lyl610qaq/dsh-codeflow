@@ -11,7 +11,12 @@ const require = createRequire(
 const semver = require('semver')
 
 test('supports the installed desktop runtime and the development runtime', () => {
-  for (const version of ['0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3']) {
+  for (const version of [
+    '0.2.2-rc.5',
+    '0.2.3-alpha.2',
+    '0.2.3-alpha.3',
+    '0.2.3-alpha.4',
+  ]) {
     expect(
       semver.satisfies(version, manifest.engines.dsh, {
         includePrerelease: true,
@@ -28,6 +33,13 @@ test('supports the installed desktop runtime and the development runtime', () =>
   }
   expect(
     semver.satisfies('4.1.0', manifest.peerDependencies['@deepseek-ai/cordis']),
+  ).toBe(true)
+  expect(
+    semver.satisfies(
+      '4.2.0-alpha.3',
+      manifest.peerDependencies['@deepseek-ai/cordis'],
+      { includePrerelease: true },
+    ),
   ).toBe(true)
   expect(semver.satisfies('24.21.0', manifest.engines.node)).toBe(true)
   expect(

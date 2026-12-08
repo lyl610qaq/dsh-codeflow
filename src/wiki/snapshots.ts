@@ -6,6 +6,7 @@ import { LylflowError } from '../error.ts'
 import { DisclosurePage } from './disclosure.ts'
 import type { Wiki } from './provider.ts'
 import { PageId } from './types.ts'
+import type { SnapshotAdmissions } from '../evaluation/snapshot.ts'
 export const SnapshotId = z
   .string()
   .regex(/^[a-f0-9]{64}$/)
@@ -81,7 +82,17 @@ export class WikiSnapshots {
     sourceCommit: string,
     input: DisclosurePage[],
     signal: AbortSignal,
+    admissions?: SnapshotAdmissions,
+    recovery?: { previousSnapshotId: string | null; taskId: string },
   ): Promise<WikiSnapshot> {
+    if (
+      this.wiki.admission &&
+      (!admissions || input.some((page) => !admissions.has(page.pageId)))
+    )
+      throw new LylflowError(
+        'EVALUATION_ADMISSION',
+        'Every progressive page requires evaluation before publication',
+      )
     return this.wiki.snapshotOperation(repoId, signal, async () => {
       const pages = input.map((page) => DisclosurePage.parse(page))
       if (
@@ -110,7 +121,11 @@ export class WikiSnapshots {
       const snapshotId = SnapshotId.parse(
         digest(JSON.stringify([1, repoId, sourceCommit, encoded])),
       )
-      const previous = this.active(repoId)
+      let previous = this.active(repoId)
+      if (recovery)
+        previous = recovery.previousSnapshotId
+          ? this.get(recovery.previousSnapshotId)
+          : undefined
       if (
         previous?.snapshotId === snapshotId &&
         !this.wiki.store.get('wiki-projection', repoId, z.boolean())
@@ -138,6 +153,7 @@ export class WikiSnapshots {
         snapshotId,
         sourceCommit,
         phase: 'stage',
+        ownerTaskId: recovery?.taskId,
       })
       for (let i = 0; i < pages.length; i++) {
         signal.throwIfAborted()
@@ -158,25 +174,37 @@ export class WikiSnapshots {
         )
         const current = await this.wiki.read(page.pageId, true)
         if (
+          !admissions &&
           current?.body ===
-          `Snapshot ${snapshotId}; source ${sourceCommit}.\n\n${page.body}`.trimEnd()
+            `Snapshot ${snapshotId}; source ${sourceCommit}.\n\n${page.body}`.trimEnd()
         ) {
           this.wiki.store.put('managed-pages', page.pageId, current.digest)
           continue
         }
-        const written = await this.wiki.writeIfRevision(
-          page.pageId,
-          expected,
-          page.title,
-          `Snapshot ${snapshotId}; source ${sourceCommit}.\n\n${page.body}`,
-          digest(
-            JSON.stringify([snapshotId, page.pageId, current?.digest ?? null]),
-          ),
-          undefined,
-          false,
-          signal,
-          true,
-        )
+        const authorization = admissions?.get(page.pageId)
+        const written = authorization
+          ? await this.wiki.writeEvaluated(
+              authorization.candidate,
+              authorization.token,
+              signal,
+            )
+          : await this.wiki.writeIfRevision(
+              page.pageId,
+              expected,
+              page.title,
+              `Snapshot ${snapshotId}; source ${sourceCommit}.\n\n${page.body}`,
+              digest(
+                JSON.stringify([
+                  snapshotId,
+                  page.pageId,
+                  current?.digest ?? null,
+                ]),
+              ),
+              undefined,
+              false,
+              signal,
+              true,
+            )
         if (written.kind === 'conflict')
           throw new LylflowError(
             'WIKI_CONFLICT',
@@ -207,6 +235,7 @@ export class WikiSnapshots {
           snapshotId,
           sourceCommit,
           phase: 'active',
+          ownerTaskId: recovery?.taskId,
         })
         this.wiki.store.delete('wiki-projection', repoId)
       })

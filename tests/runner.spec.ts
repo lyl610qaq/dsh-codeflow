@@ -2,6 +2,64 @@ import { expect, test } from 'vitest'
 import { SqliteStore } from '../src/sqlite-store.ts'
 import { createIntake } from '../src/intake.ts'
 import { createRunner } from '../src/runner.ts'
+import { LylflowError } from '../src/error.ts'
+import { Task } from '../src/store.ts'
+import example from '../config.example.json'
+test('Judge infrastructure retries are bounded independently of implementation repairLimit', async () => {
+  const store = new SqliteStore(':memory:')
+  const task = Task.parse({
+    id: 'judge-task',
+    target: example.repositories[0],
+    input: {
+      sourceProjectId: 'x',
+      externalRequirementId: 'x',
+      revision: '1',
+      deliveryKey: 'x',
+      title: 'x',
+      body: 'x',
+      sourceUrl: 'https://example.com',
+    },
+    state: 'writing_wiki',
+    revision: 0,
+    attempts: 0,
+    evidence: {},
+    nextAt: 0,
+  })
+  store.save(task)
+  let calls = 0
+  const runner = createRunner(
+    store,
+    {
+      writing_wiki: async (task) => {
+        task.evidence.evaluationRetry = {
+          candidateId: 'one',
+          attempts: ++calls,
+          nextAt: 0,
+          errorCode: 'LYLFLOW_EVALUATION_TIMEOUT',
+        }
+        throw new LylflowError('EVALUATION_RETRY', 'Judge timed out')
+      },
+    },
+    { maxStages: 1, pollMs: 60000, repairLimit: 10, evaluationRetries: 2 },
+  )
+  try {
+    for (let i = 0; i < 3; i++) {
+      const current = store.task(task.id)!
+      store.save({ ...current, nextAt: 0 })
+      runner.wake()
+      await runner.idle()
+    }
+    expect(calls).toBe(3)
+    expect(store.task(task.id)).toMatchObject({
+      state: 'blocked',
+      resumeAt: 'writing_wiki',
+      attempts: 0,
+    })
+  } finally {
+    await runner.close()
+    store.close()
+  }
+})
 test('a failed check blocks publishing and shutdown waits for an active stage', async () => {
   const store = new SqliteStore(':memory:')
   const source = createIntake(

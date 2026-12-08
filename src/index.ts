@@ -11,6 +11,8 @@ import { resolve } from 'node:path'
 import { ConfigSchema } from './config.ts'
 import type { Config as PluginConfig } from './config.ts'
 import { SqliteStore } from './sqlite-store.ts'
+import { EvaluationStore } from './evaluation/store.ts'
+import { EvaluationAdmission } from './evaluation/admission.ts'
 import { createIntake } from './intake.ts'
 import { createRunner } from './runner.ts'
 import { createStages } from './stages.ts'
@@ -35,11 +37,11 @@ import { createWikiAccess } from './wiki/kb-access.ts'
 import { Migration } from './wiki/migration.ts'
 import { WikiOperations } from './wiki/operations.ts'
 import { WikiRefresh } from './wiki/refresh.ts'
-import { compileRepositoryWiki } from './wiki/compiler.ts'
 import { WikiSnapshots } from './wiki/snapshots.ts'
 import { fetchBase } from './github/transport.ts'
 import { commandPort } from './subprocess.ts'
-import { Git } from './git.ts'
+import { Task } from './store.ts'
+import { digest } from './ids.ts'
 import { z } from 'zod'
 import { writeFile } from 'node:fs/promises'
 import { LylflowError } from './error.ts'
@@ -104,7 +106,7 @@ export async function apply(ctx: Context, input: PluginConfig) {
   })
   try {
     await writeFile(
-      resolve(config.dataRoot, 'config.v1-backup.json'),
+      resolve(config.dataRoot, 'config.v3-backup.json'),
       JSON.stringify(input, null, 2) + '\n',
       { flag: 'wx' },
     )
@@ -120,6 +122,7 @@ export async function apply(ctx: Context, input: PluginConfig) {
   const managementOperations = new WikiOperations()
   cleanups.push(() => managementOperations.close())
   const catalog = new ProjectCatalog(config.dataRoot, config.wikiRoot, store)
+  const evaluations = new EvaluationStore(store, config.evaluation)
   const wiki = new Wiki(
     config.wikiRoot,
     store,
@@ -132,6 +135,7 @@ export async function apply(ctx: Context, input: PluginConfig) {
       historyVersions: config.wikiLimits.historyVersions,
     },
     catalog,
+    new EvaluationAdmission(evaluations, () => config.evaluation),
   )
   cleanups.push(() => wiki.close())
   await wiki.recover()
@@ -226,15 +230,35 @@ export async function apply(ctx: Context, input: PluginConfig) {
           !store.get('wiki-projection', repoId, z.boolean())
         )
           return false
-        await compileRepositoryWiki(
-          new Git(port, repo.localPath, repo.checks),
-          repoId,
-          repo.knowledgeManifest!,
-          commit,
-          wiki,
-          config.wikiDisclosure,
-          signal,
+        const id = digest(
+          JSON.stringify([
+            'wiki-refresh',
+            repoId,
+            commit,
+            repo.knowledgeManifest,
+          ]),
         )
+        if (!store.task(id))
+          store.save(
+            Task.parse({
+              id,
+              target: repo,
+              input: {
+                sourceProjectId: repo.projectId,
+                externalRequirementId: id,
+                revision: commit,
+                deliveryKey: id,
+                title: 'Refresh project Wiki',
+                body: 'Compile the fixed project source manifest',
+                sourceUrl: 'https://github.com/' + repo.repository,
+              },
+              state: 'writing_wiki',
+              revision: 0,
+              attempts: 0,
+              nextAt: 0,
+              evidence: { wikiRefresh: true, importCommit: commit },
+            }),
+          )
         return true
       },
       report(error) {
@@ -250,7 +274,7 @@ export async function apply(ctx: Context, input: PluginConfig) {
     createStages(ctx, config, store, api, wiki, index, () =>
       credential(config.github.credentialRef),
     ),
-    config.limits,
+    { ...config.limits, evaluationRetries: config.evaluation.infraRetries },
     {
       async runNext(signal) {
         return (
@@ -490,6 +514,7 @@ export async function apply(ctx: Context, input: PluginConfig) {
     const management = createKbApi({
       config,
       store,
+      evaluations,
       wiki,
       catalog,
       initialize,

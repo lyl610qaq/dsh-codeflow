@@ -9,18 +9,47 @@ import type { SqliteStore } from '../sqlite-store.ts'
 import type { Wiki } from './provider.ts'
 import { ProjectCatalog, resolveProjectPath } from './layout.ts'
 import { authorizeWiki } from './kb-access.ts'
-import { SaveDocument, ResolveConflict, Revision } from './kb-protocol.ts'
+import {
+  SaveDocument,
+  ResolveConflict,
+  Revision,
+  evaluationSummary,
+  KnowledgeSummary,
+  EvaluationRetry,
+} from './kb-protocol.ts'
+import type { PageEvaluation, EvaluationSummary } from './kb-protocol.ts'
+import type { EvaluationStore } from '../evaluation/store.ts'
+import { evaluationRevisionStatus } from '../evaluation/eligibility.ts'
+import { queueEvaluatedResolution } from '../evaluation/conflicts.ts'
 import { WebhookAdmission } from '../github/webhook.ts'
 import { LylflowError } from '../error.ts'
 import { digest } from '../ids.ts'
 import { archive } from './project.ts'
 import { WikiTasks } from './kb-tasks.ts'
+import type { State } from '../store.ts'
+const queueStatus: Record<
+  State,
+  'running' | 'queued' | 'done' | 'failed' | 'skipped'
+> = {
+  queued: 'queued',
+  planning: 'running',
+  implementing: 'running',
+  verifying: 'running',
+  publishing: 'running',
+  awaiting_merge: 'running',
+  writing_wiki: 'running',
+  indexing: 'running',
+  completed: 'done',
+  blocked: 'failed',
+  cancelled: 'skipped',
+}
 
 export function createKbApi(options: {
   config: Config
   store: SqliteStore
   wiki: Wiki
   catalog: ProjectCatalog
+  evaluations?: EvaluationStore
   initialize(repo: string): Promise<string>
   wake(): void
   retry?(id: string): void
@@ -132,6 +161,106 @@ export function createKbApi(options: {
             )
           const repo = repository.repoId
           const layout = await catalog.resolve(repo)
+          if (req.method === 'GET' && path === '/evaluations/report') {
+            const report = options.evaluations?.report(
+              repo,
+              q.get('reportId') ?? '',
+            )
+            if (
+              !report ||
+              report.repoId !== repo ||
+              !report.pageId.startsWith('projects/repo-' + repo + '/')
+            )
+              throw new LylflowError(
+                'NOT_FOUND',
+                'Evaluation report is unavailable in this project',
+              )
+            send(200, { ok: true, report })
+            return
+          }
+          if (req.method === 'GET' && path === '/evaluations') {
+            const taskId = q.get('taskId') ?? ''
+            let after = ''
+            const rawCursor = q.get('cursor')
+            if (rawCursor) {
+              if (rawCursor.length > 2048)
+                throw new LylflowError(
+                  'INPUT',
+                  'Evaluation cursor exceeds its limit',
+                )
+              const cursor = z
+                .object({
+                  version: z.literal(1),
+                  repo: z.string(),
+                  taskId: z.string(),
+                  after: z.string(),
+                })
+                .parse(
+                  JSON.parse(
+                    Buffer.from(rawCursor, 'base64url').toString('utf8'),
+                  ),
+                )
+              if (cursor.repo !== repo || cursor.taskId !== taskId)
+                throw new LylflowError(
+                  'INPUT',
+                  'Evaluation cursor belongs to another project or task filter',
+                )
+              after = cursor.after
+            }
+            const rows = options.evaluations
+              ? store.page(
+                  'evaluation-reports:' + repo,
+                  after,
+                  config.limits.pageRows,
+                  config.limits.pageBytes,
+                )
+              : []
+            const items: EvaluationSummary[] = []
+            let bytes = 64
+            let last = after
+            for (const row of rows) {
+              const report = options.evaluations!.report(repo, row.id)
+              if (
+                !report ||
+                report.repoId !== repo ||
+                !report.pageId.startsWith('projects/repo-' + repo + '/')
+              )
+                throw new LylflowError(
+                  'EVALUATION_STORAGE',
+                  'Stored evaluation report differs from its project',
+                )
+              if (taskId && report.taskId !== taskId) {
+                last = row.id
+                continue
+              }
+              const summary = evaluationSummary(report)
+              const size = Buffer.byteLength(JSON.stringify(summary)) + 1
+              if (bytes + size > config.limits.pageBytes) {
+                if (!items.length)
+                  throw new LylflowError(
+                    'LIMIT',
+                    'Evaluation summary exceeds the response page budget',
+                  )
+                break
+              }
+              items.push(summary)
+              bytes += size
+              last = row.id
+            }
+            const nextCursor =
+              last !== after
+                ? Buffer.from(
+                    JSON.stringify({
+                      version: 1,
+                      repo,
+                      taskId,
+                      after: last,
+                    }),
+                  ).toString('base64url')
+                : undefined
+            send(200, { ok: true, kbId: kb, items, nextCursor })
+            return
+          }
           let input: unknown
           if (
             req.method !== 'GET' &&
@@ -210,7 +339,11 @@ export function createKbApi(options: {
               ok: true,
               root: layout.root,
               exists: true,
-              kb: { id: kb, name: repository.repository, kind: 'material' },
+              kb: {
+                id: kb,
+                name: repository.repository,
+                kind: 'material',
+              },
               layoutVersion: layout.version,
               migrationRequired: layout.version === 1,
               exclusiveWiki: config.exclusiveWiki,
@@ -290,6 +423,11 @@ export function createKbApi(options: {
                 ? pageId(repo, relative)
                 : undefined
               const page = id ? await wiki.read(id) : null
+              if (page && page.digest !== hash)
+                throw new LylflowError(
+                  'STALE',
+                  'Page changed while loading; refresh to read its current revision',
+                )
               const pending = id
                 ? store.get(
                     'wiki-index',
@@ -297,6 +435,34 @@ export function createKbApi(options: {
                     z.object({ error: z.string().optional() }),
                   )
                 : undefined
+              let evaluation: PageEvaluation = { status: 'unassessed' }
+              if (id && page) {
+                const generation =
+                  store.get(
+                    'wiki-generations',
+                    id,
+                    z.number().int().nonnegative(),
+                  ) ?? 0
+                const report = wiki.admission?.currentReport(
+                  repo,
+                  id,
+                  hash,
+                  generation,
+                )
+                const status = evaluationRevisionStatus(
+                  store,
+                  repo,
+                  id,
+                  hash,
+                  generation,
+                )
+                if (status) evaluation = { status }
+                else if (report)
+                  evaluation = {
+                    status: 'assessed',
+                    summary: evaluationSummary(report),
+                  }
+              }
               send(200, {
                 ok: true,
                 doc: {
@@ -306,6 +472,7 @@ export function createKbApi(options: {
                   text,
                   digest: hash,
                   frontmatter: page?.frontmatter ?? {},
+                  evaluation,
                   canFeedback: id
                     ? !!store.get('page-evidence', id, z.unknown())
                     : false,
@@ -536,6 +703,15 @@ export function createKbApi(options: {
             return
           }
           if (req.method === 'GET' && path === '/queue') {
+            const stats = {
+              running: 0,
+              queued: 0,
+              done: 0,
+              failed: 0,
+              skipped: 0,
+            }
+            for (const row of store.taskStateCounts(repo))
+              stats[queueStatus[row.state]] += row.count
             const rows = store.page(
               'tasks',
               q.get('cursor') ?? '',
@@ -549,20 +725,23 @@ export function createKbApi(options: {
               ok: true,
               enabled: true,
               paused: store.get('wiki-paused', repo, z.boolean()) ?? false,
-              stats: {},
+              stats,
               items: items.map((task) => ({
                 id: task.id,
                 name: task.input.title,
                 rel: task.input.title,
                 kbId: kb,
-                status:
-                  task.state === 'completed'
-                    ? 'done'
-                    : task.state === 'blocked'
-                      ? 'failed'
-                      : task.state,
+                status: queueStatus[task.state],
+                note: task.state,
+                retryable: task.state === 'blocked',
                 error: task.error,
                 taskId: task.id,
+                knowledgeSummary: KnowledgeSummary.safeParse(
+                  task.evidence.knowledgeSummary,
+                ).data,
+                evaluationRetry: EvaluationRetry.safeParse(
+                  task.evidence.evaluationRetry,
+                ).data,
               })),
               feedback: [],
               nextCursor: rows.at(-1)?.id,
@@ -651,6 +830,35 @@ export function createKbApi(options: {
           }
           if (req.method === 'POST' && path === '/conflicts/resolve') {
             const request = ResolveConflict.parse(input)
+            const conflict = store.get(
+              'conflicts:' + repo,
+              request.candidateId,
+              z.object({ evaluated: z.unknown().optional() }),
+            )
+            const automatic =
+              conflict?.evaluated !== undefined ||
+              store.get(
+                'evaluation-conflict-candidates:' + repo,
+                request.candidateId,
+                z.unknown(),
+              ) !== undefined
+            if (automatic) {
+              if (!options.evaluations)
+                throw new LylflowError(
+                  'EVALUATION_REQUIRED',
+                  'Automatic conflict evaluation is unavailable',
+                )
+              const result = await queueEvaluatedResolution(
+                { ...request, repoId: repo },
+                { wiki, evaluations: options.evaluations },
+              )
+              send(result.state === 'queued' ? 202 : 200, {
+                ok: true,
+                result,
+              })
+              options.wake()
+              return
+            }
             send(200, {
               ok: true,
               result: await wiki.resolveConflict(

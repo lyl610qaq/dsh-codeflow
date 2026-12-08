@@ -4,6 +4,9 @@ import type { SqliteStore } from '../sqlite-store.ts'
 import type { WikiPage } from './provider.ts'
 import { LylflowError } from '../error.ts'
 import { setImmediate } from 'node:timers/promises'
+import { buildRetrievalSnapshot } from '../evaluation/retrieval.ts'
+import type { RetrievalSnapshot } from '../evaluation/retrieval.ts'
+import { canIndexRevision } from '../evaluation/eligibility.ts'
 function norm(vector: number[]) {
   let value = 0
   for (const item of vector) value = Math.hypot(value, item)
@@ -43,7 +46,10 @@ export class WikiIndex {
       !norm(vector) ||
       !Number.isFinite(norm(vector))
     )
-      throw new LylflowError('VECTOR', 'Invalid embedding dimensions or values')
+      throw new LylflowError(
+        'VECTOR',
+        'Invalid embedding dimensions or values',
+      )
   }
   async index(repo: string, id: string, signal: AbortSignal) {
     if (!id.startsWith('projects/repo-' + repo + '/'))
@@ -65,6 +71,8 @@ export class WikiIndex {
       id,
       z.record(z.string(), z.unknown()),
     )
+    if (!canIndexRevision(this.store, repo, id, page.digest, generation))
+      return false
     if (metadata?.pending) return false
     if (metadata && metadata.digest !== page.digest) return false
     const vector = await this.provider.embed(page.body, signal)
@@ -74,6 +82,8 @@ export class WikiIndex {
     if (current?.digest !== page.digest || this.provider.model !== model)
       return false
     return this.store.transaction(() => {
+      if (!canIndexRevision(this.store, repo, id, page.digest, generation))
+        return false
       const catalog = this.store.get(
         'pages:' + repo,
         id,
@@ -100,11 +110,49 @@ export class WikiIndex {
       return true
     })
   }
+  /**
+   * Search current vectors and return only byte-bounded injectable excerpts.
+   * @param repo Owning project.
+   * @param query Actual query text sent to the embedding provider.
+   * @param signal Cancels embedding and paged scanning.
+   * @returns Pages from the same retrieval capture used by searchWithSnapshot.
+   */
   async search(repo: string, query: string, signal: AbortSignal) {
+    return (await this.searchWithSnapshot(repo, query, signal)).pages
+  }
+  /**
+   * Capture the ranked identities and exact excerpts during the original search.
+   * @param repo Owning project.
+   * @param query Actual query text sent to the embedding provider.
+   * @param signal Cancels embedding and paged scanning.
+   * @param context Optional task baseline and retrieval purpose; absent means unknown baseline and requirement retrieval.
+   * @returns Injectable pages and their immutable evaluation evidence; no second query is made.
+   */
+  async searchWithSnapshot(
+    repo: string,
+    query: string,
+    signal: AbortSignal,
+    context: {
+      baselineSha?: string | null
+      purpose?: RetrievalSnapshot['purpose']
+    } = {},
+  ): Promise<{ pages: WikiPage[]; snapshot: RetrievalSnapshot }> {
+    const model = this.provider.model
     const vector = await this.provider.embed(query, signal)
+    signal.throwIfAborted()
+    if (this.provider.model !== model)
+      throw new LylflowError(
+        'VECTOR_MODEL_CHANGED',
+        'Embedding model changed during retrieval; retry with the current model',
+      )
     this.valid(vector)
     const queryNorm = norm(vector)
-    const hits: { id: string; digest: string; score: number }[] = []
+    const hits: {
+      id: string
+      digest: string
+      generation: number
+      score: number
+    }[] = []
     let cursor = ''
     for (;;) {
       signal.throwIfAborted()
@@ -118,6 +166,16 @@ export class WikiIndex {
       for (const row of page) {
         cursor = row.id
         const item = Vector.parse(row.value)
+        if (
+          !canIndexRevision(
+            this.store,
+            repo,
+            item.id,
+            item.digest,
+            item.generation,
+          )
+        )
+          continue
         const catalog = this.store.get(
           'pages:' + repo,
           item.id,
@@ -134,10 +192,7 @@ export class WikiIndex {
             catalog.digest !== item.digest)
         )
           continue
-        if (
-          item.model !== this.provider.model ||
-          item.vector.length !== vector.length
-        )
+        if (item.model !== model || item.vector.length !== vector.length)
           continue
         const itemNorm = norm(item.vector)
         if (!itemNorm || !Number.isFinite(itemNorm)) continue
@@ -149,6 +204,7 @@ export class WikiIndex {
         hits.push({
           id: item.id,
           digest: item.digest,
+          generation: item.generation,
           score,
         })
         hits.sort((a, b) => b.score - a.score)
@@ -157,11 +213,37 @@ export class WikiIndex {
       await setImmediate(undefined, { signal })
     }
     const results: WikiPage[] = []
-    let bytes = 0
+    const injected: RetrievalSnapshot['injected'] = []
+    let bytes = 2
     for (const hit of hits) {
+      signal.throwIfAborted()
       const page = await this.wiki.read(hit.id)
-      if (page?.digest === hit.digest) {
-        const sources = z.array(z.string()).safeParse(page.frontmatter?.sources)
+      const catalog = this.store.get(
+        'pages:' + repo,
+        hit.id,
+        z.object({
+          pending: z.boolean().optional(),
+          generation: z.number().default(0),
+          digest: z.string(),
+        }),
+      )
+      if (
+        page?.digest === hit.digest &&
+        canIndexRevision(
+          this.store,
+          repo,
+          hit.id,
+          hit.digest,
+          hit.generation,
+        ) &&
+        (!catalog ||
+          (!catalog.pending &&
+            catalog.digest === hit.digest &&
+            catalog.generation === hit.generation))
+      ) {
+        const sources = z
+          .array(z.string())
+          .safeParse(page.frontmatter?.sources)
         const excerpt = {
           id: page.id,
           title: page.title,
@@ -174,20 +256,70 @@ export class WikiIndex {
               ),
           truncated: true,
         }
+        const separator = results.length ? 1 : 0
         const room =
           (this.limits.contextBytes ?? this.limits.maxBytes) -
           bytes -
-          Buffer.byteLength(JSON.stringify(excerpt))
-        if (room <= 0) continue
-        // One UTF-16 code unit needs at most six bytes after JSON escaping.
-        excerpt.body = page.body
-          .slice(0, Math.floor(room / 6))
-          .replace(/[\uD800-\uDBFF]$/, '')
+          separator
+        if (Buffer.byteLength(JSON.stringify(excerpt)) > room) continue
+        let lower = 0
+        let upper = page.body.length
+        let fitted = false
+        while (lower <= upper) {
+          const middle = Math.floor((lower + upper) / 2)
+          const body = page.body
+            .slice(0, middle)
+            .replace(/[\uD800-\uDBFF]$/, '')
+          const candidate = {
+            ...excerpt,
+            body,
+            truncated: body.length !== page.body.length,
+          }
+          if (Buffer.byteLength(JSON.stringify(candidate)) <= room) {
+            excerpt.body = body
+            fitted = true
+            lower = middle + 1
+          } else upper = middle - 1
+        }
+        if (!fitted) continue
         excerpt.truncated = excerpt.body.length !== page.body.length
-        bytes += Buffer.byteLength(JSON.stringify(excerpt))
+        bytes += Buffer.byteLength(JSON.stringify(excerpt)) + separator
         results.push(excerpt)
+        injected.push({
+          pageId: excerpt.id,
+          digest: excerpt.digest,
+          generation: hit.generation,
+          score: hit.score,
+          title: excerpt.title,
+          body: excerpt.body,
+          sources: excerpt.sources,
+          truncated: excerpt.truncated,
+        })
       }
     }
-    return results
+    signal.throwIfAborted()
+    if (this.provider.model !== model)
+      throw new LylflowError(
+        'VECTOR_MODEL_CHANGED',
+        'Embedding model changed during retrieval; retry with the current model',
+      )
+    return {
+      pages: results,
+      snapshot: buildRetrievalSnapshot({
+        repoId: repo,
+        query,
+        model,
+        topK: this.limits.topK,
+        baselineSha: context.baselineSha ?? null,
+        purpose: context.purpose ?? 'requirement',
+        ranked: hits.map(({ id, ...hit }) => ({ pageId: id, ...hit })),
+        injected,
+        coverage: {
+          status: 'complete',
+          reason:
+            'Ranked identities and exact excerpts captured in the original vector scan',
+        },
+      }),
+    }
   }
 }

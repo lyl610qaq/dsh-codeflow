@@ -15,7 +15,7 @@
 - [总计划的 Global Constraints](../2026-12-03-agent-as-judge.md#global-constraints) 全部适用，版本、预算和范围以总计划为唯一维护位置；本分计划不引入覆盖值。
 - 结果/来源/完整度/一致性门槛分别为 90/90/80/90；工具与召回提醒线为 80，仅标注；差异度不设入库门槛。
 - 使用隔离工作区；模型与嵌入不占项目写锁；正文或策略改变不得复用失效报告；原始 raw 不删除。
-- 当前状态：待执行。下面复用原计划中的操作、接口和测试要求，不能把文档编写或提交视为功能完成。
+- 当前状态：已实现；实际检查、恢复验收及外部验证缺口见 [验证记录](../../../verification/agent-as-judge.md)。以下步骤保留为复现清单，集成提交见总计划。
 
 ## Review Focus
 
@@ -61,6 +61,8 @@
 - [ ] **3. 实现协议和配置。** 按接口建立 Zod 边界，默认开启且配置缺省可解析，校验 `reportBytes <= limits.maxRecordBytes <= limits.pageBytes`，所有正数与额外重试非负；输入可分块，不强制 inputBytes 小于单记录。判定忽略过程低分和差异度，不产生总分门槛。参考文件路径来自部署配置，不接受 HTTP 任意路径。
 - [ ] **4. 验证 GREEN。** 重跑上述测试及 `pnpm run typecheck`；断言所有默认值等于 Global Constraints，超限输入明确失败。
 - [ ] **5. 提交。** 仅暂存本任务文件，`git commit -m "feat: define judge evaluation policy and deterministic metrics"`。
+
+实施协议补充：`EvaluationInput` 同时保存 `evidenceDigest` 和有界 `evidenceRecords: {id, kind, body}[]`，让 Judge 接收实际过程事实而非仅有 ID。持久候选、评测尝试和报告 ID 通过 Zod 品牌类型区分；报告含完整任务身份、候选语义摘要、输入/策略摘要和模型身份。
 
 ## 回填与后续
 

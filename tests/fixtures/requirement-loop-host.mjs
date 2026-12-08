@@ -16,6 +16,7 @@ import Storage from '@deepseek-ai/dsh-storage'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { apply as applyLylflow } from '../../lib/index.js'
 import { ConfigSchema } from '../../lib/config.js'
+import { EvaluationStore } from '../../lib/evaluation/store.js'
 import { createServer } from 'node:http'
 import { readFile, writeFile } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
@@ -23,6 +24,7 @@ import { fileURLToPath } from 'node:url'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
+import { judgeResponse, judgeInput } from './evaluation-response.mjs'
 
 /** Mount production AgentLoop, activations and JSONL persistence with a deterministic external model. */
 export async function createLoopHost(root, respond, onCreated) {
@@ -182,6 +184,8 @@ async function runFixture(configPath) {
   await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve))
   const upstreamUrl = 'http://127.0.0.1:' + upstream.address().port
   const { ctx, requests } = await createLoopHost(root, async (options) => {
+    const assessment = judgeResponse(options)
+    if (assessment) return assessment
     const text = JSON.stringify(options.messages)
     if (text.includes('Compile a Wiki page'))
       return {
@@ -339,6 +343,24 @@ async function runFixture(configPath) {
         }
         value = {
           task,
+          judgedTaskIds: requests
+            .map(judgeInput)
+            .filter(Boolean)
+            .map((input) => input.candidate.taskId),
+          evaluationReports: store
+            .page(
+              'evaluation-reports:' + task.target.repoId,
+              '',
+              128,
+              store.maxRecordBytes * 128,
+            )
+            .map((row) =>
+              new EvaluationStore(store, config.evaluation).report(
+                task.target.repoId,
+                row.id,
+              ),
+            )
+            .filter((report) => report?.taskId === task.id),
           sessions,
           requests: JSON.stringify(requests),
           pages: store.page(

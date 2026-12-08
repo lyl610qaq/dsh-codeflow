@@ -1,6 +1,7 @@
 /** Durable indexing retries only the current page generation. */
 import { z } from 'zod'
 import type { SqliteStore } from '../sqlite-store.ts'
+import { canIndexRevision } from '../evaluation/eligibility.ts'
 
 const Job = z.object({
   repo: z.string(),
@@ -51,6 +52,13 @@ export class IndexJobs {
           )
           if (
             !page.pending &&
+            canIndexRevision(
+              this.store,
+              repo,
+              row.id,
+              page.digest,
+              page.generation,
+            ) &&
             !row.id.includes('/rules/') &&
             (!vector ||
               vector.model !== model ||
@@ -90,6 +98,18 @@ export class IndexJobs {
     for (const row of rows) {
       this.cursor = row.id
       const job = Job.parse(row.value)
+      if (
+        !canIndexRevision(
+          this.store,
+          job.repo,
+          job.id,
+          job.digest,
+          job.generation,
+        )
+      ) {
+        this.store.delete('wiki-index', job.id)
+        return true
+      }
       if (this.retryMs && job.nextAt > Date.now()) continue
       try {
         const indexed = await this.index.index(job.repo, job.id, signal)

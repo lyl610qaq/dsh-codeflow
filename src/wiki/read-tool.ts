@@ -15,6 +15,20 @@ export function createWikiReader(
   baseline: string,
   previous = { reads: 0, bytes: 0 },
   checkpoint?: (usage: { reads: number; bytes: number }) => void,
+  capture?: (
+    request: { pageId: string; startLine?: number; lineCount?: number },
+    result: {
+      pageId: string
+      title: string
+      text: string
+      snapshotId: string
+      sourceCommit: string
+      startLine: number
+      endLine: number
+      truncated: boolean
+      sources: DisclosurePage['sources']
+    },
+  ) => void,
 ) {
   let reads = previous.reads
   let bytes = previous.bytes
@@ -118,6 +132,7 @@ export function createWikiReader(
         )
       bytes += used
       checkpoint?.({ reads, bytes })
+      capture?.(input, result)
       return result
     },
     usage() {
