@@ -15,7 +15,7 @@
 - [总计划的 Global Constraints](../2026-12-03-agent-as-judge.md#global-constraints) 全部适用，版本、预算和范围以总计划为唯一维护位置；本分计划不引入覆盖值。
 - 结果/来源/完整度/一致性门槛分别为 90/90/80/90；工具与召回提醒线为 80，仅标注；差异度不设入库门槛。
 - 使用隔离工作区；模型与嵌入不占项目写锁；正文或策略改变不得复用失效报告；原始 raw 不删除。
-- 当前状态：已实现；实际检查、恢复验收及外部验证缺口见 [验证记录](../../../verification/agent-as-judge.md)。以下步骤保留为复现清单，集成提交见总计划。
+- 当前状态：主动取证修订待执行；此前冻结证据评测已由 `ef3cabc` 实现。以 [总计划的合并状态](../2026-12-03-agent-as-judge.md#合并后的实施状态) 区分已交付能力与本轮修订待办。
 
 ## Review Focus
 
@@ -37,6 +37,8 @@
 **Files:** 新建 `src/evaluation/trace.ts`、`src/evaluation/dsh-trace.ts`、`tests/evaluation-trace.spec.ts`；修改 `src/dsh-agents.ts`、`src/repository-tools.ts`、`tests/fixtures/requirement-loop-host.mjs`；新建 `docs/verification/agent-as-judge.md` 记录接口证据。
 
 **Interfaces:** `TraceScope {repoId,taskId,attemptId,sessionId: string; phase: 'planning'|'implementing'|'wiki'|'judge'}`；`ToolTraceEvent {callId: string; sequence: number; kind: 'started'|'finished'; tool: string; arguments?: unknown; status?: 'success'|'error'|'unknown'; output?: unknown}`。`recordTrace(store: EvaluationStore, scope: TraceScope, event: ToolTraceEvent): void`；`attachDshTrace(ctx: Context, scope: TraceScope, store: EvaluationStore): () => void`。对 runChild 增加末尾可选 `trace?: {repoId: string; taskId: string; attemptId: string; phase: 'planning'|'implementing'|'wiki'; store: EvaluationStore}`，保留现有调用兼容。
+
+参照源码 `deepseek-harness@841f76d3c5` 的 `packages/core/session/src/index.ts` / `types.ts`：session/event 中 tool/call 保存 callId/name/原始 arguments，tool/result 保存对应结果；`packages/core/tools/src/events.ts` 的 tools/result 是结果观察点。实施须在目标版本复验，不能只监听成功进入 tools/execute 的调用而漏掉 denied/unknown tool。read_trace 主动读取这些已落盘记录，Judge 自身核验调用仅进入分计划 02 的 investigation/observations，不进入业务准确率的分母。
 
 - [ ] **1. 核对并建立运行时测试。** 阅读实际安装 DSH tools/agent-loop/session 的类型和事件实现，记录版本、事件名、调用 ID/返回结构与文件位置。以现有 `createLoopHost` 注册一个 implementationTools 工具及既有只读工具，驱动实际模型桩发起成功、失败、重复事件和取消；对缺少钩子的工具能力明确 coverage unavailable，不能捏造接口。持久 Session 读取只作补录事实，不能用重新执行工具恢复轨迹。
 - [ ] **2. 验证 RED。** `pnpm run build` 后执行 `pnpm exec vitest run tests/evaluation-trace.spec.ts tests/agent-loop-prompt.spec.ts tests/repository-tools.spec.ts`；新测试断言 captured tool names 同时包含预置工具与自定义 implementationTools，且无记录时失败，不以 mock recordTrace 通过契约测试。
