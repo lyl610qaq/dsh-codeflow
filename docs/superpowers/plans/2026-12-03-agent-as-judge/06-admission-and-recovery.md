@@ -15,7 +15,7 @@
 - [总计划的 Global Constraints](../2026-12-03-agent-as-judge.md#global-constraints) 全部适用，版本、预算和范围以总计划为唯一维护位置；本分计划不引入覆盖值。
 - 结果/来源/完整度/一致性门槛分别为 90/90/80/90；工具与召回提醒线为 80，仅标注；差异度不设入库门槛。
 - 使用隔离工作区；模型与嵌入不占项目写锁；正文或策略改变不得复用失效报告；原始 raw 不删除。
-- 当前状态：主动取证修订待执行；此前冻结证据评测已由 `ef3cabc` 实现。以 [总计划的合并状态](../2026-12-03-agent-as-judge.md#合并后的实施状态) 区分已交付能力与本轮修订待办。
+- 当前状态：主动取证代码已实现，自动验证与渲染验收分别记录；当前 Windows 锁屏阻止渲染验收。最终验收完成前，不把任务级清单标为完成；见 [总计划状态](../2026-12-03-agent-as-judge.md#合并后的实施状态)。
 
 ## Review Focus
 
@@ -36,7 +36,7 @@
 
 **Files:** 新建 `src/evaluation/admission.ts`、`tests/evaluation-admission.spec.ts`；修改 `src/wiki/provider.ts`、`tests/wiki-recovery.spec.ts`、`tests/wiki-writeback.spec.ts`、`tests/wiki-schema.spec.ts`。
 
-**Interfaces:** `EvaluationAdmission` 构造函数为 `constructor(store: EvaluationStore, currentPolicy: () => EvaluationPolicy, evidenceTools: EvidenceTools)`，提供 `authorize(candidate: Candidate, reportId: string, signal: AbortSignal): Promise<AdmissionToken>`、`assertCurrent(token: AdmissionToken, current: WikiPage|null): void`、`bind(token: AdmissionToken, written: {digest: string; generation: number}): void`。authorize 在写锁外通过分计划 05 的 validateInvestigationEvidence 复核调查版本；锁内复核策略和所属项目可变页/索引元数据版本，变化则回调查，不在锁内等待工具。`AdmissionToken {repoId,taskId,pageId,candidateId,candidateDigest,reportId,policyDigest,investigationDigest: string; evidenceVersions: {locator:string;version:string}[]; expectedDigest:string|null; expectedGeneration:number|null}` 由 Host 构造，不能从 HTTP 接受。inconclusive/failed 调查没有可授权报告。
+**Interfaces:** `EvaluationAdmission` 构造函数为 `constructor(store: EvaluationStore, currentPolicy: () => EvaluationPolicy, evidenceTools: (input: EvaluationInput) => AdmissionEvidenceTools)`，提供 `authorize(candidate: Candidate, reportId: string, signal: AbortSignal): Promise<AdmissionToken>`、`assertCurrent(token: AdmissionToken, current: WikiPage|null): void`、`bind(token: AdmissionToken, written: {digest: string; generation: number}): void`。authorize 在写锁外通过分计划 05 的 validateInvestigationEvidence 复核调查版本；锁内复核策略和所属项目可变页/索引元数据版本，变化则回调查，不在锁内等待工具。`AdmissionToken {repoId,taskId,pageId,candidateId,candidateDigest,reportId,policyDigest,investigationDigest: string; evidenceVersions: {locator:string;version:string}[]; expectedDigest:string|null; expectedGeneration:number|null}` 由 Host 构造，不能从 HTTP 接受。inconclusive/failed 调查没有可授权报告。
 
 Wiki 构造函数末尾可选 admission 依赖；新增 `writeEvaluated(candidate: Candidate, token: AdmissionToken, signal: AbortSignal): Promise<WriteResult>`，其中 `WriteResult` 是 provider 现有 written/conflict 联合类型，提升为导出。自动流程必须使用此入口。内部提交共用私有实现，旧 writeIfRevision/mutate 保持人工写入语义。pending 意图保存 token、reportId、canonicalDigest；当前页面报告查找以完整 digest+generation 为键。
 
@@ -45,7 +45,7 @@ Wiki 构造函数末尾可选 admission 依赖；新增 `writeEvaluated(candidat
 - [ ] **1. 写失败测试。** 拒绝/缺失报告、inconclusive、候选正文/世代变化不能经 writeEvaluated 入库；accepted_with_annotations 正常提交。主动取证后相关页或语料变化、验证 profile/环境身份变化、锁外验证后到锁内之间再次改页均使授权失效。no_change 不新增世代/嵌入但关联新任务报告；人工编辑后 currentReport 为 undefined，旧报告可按历史读取。
 - [ ] **2. 验证 RED。** `pnpm exec vitest run tests/evaluation-admission.spec.ts tests/wiki-recovery.spec.ts tests/wiki-writeback.spec.ts`。
 - [ ] **3. 实现提交和恢复。** 写锁内校验 token 指向已保存通过报告、当前政策摘要及旧版本；生成文件前不改 title/body。语义摘要排除系统元数据，文件摘要仍取完整 Markdown；bind 与 finishPending 元数据/索引登记同事务。意图已经持久化后按意图记录策略恢复，不再查询当前阈值；尚未有意图的授权受新配置约束。恢复缺报告或错误 token 需隔离，不补造通过。
-- [ ] **4. 处理升级遗留意图。** v2 pending 若目标文件已是 pending.metadata.digest，则完成原有提交恢复，记录 legacy_unassessed；若尚未发布，则自动任务候选回到评测，不按旧意图先写文件，人工写入仍按原恢复契约。无法辨明来源的未发布意图保留并阻塞，不能假定人工豁免。补测升级遇到两种意图和外部文件变更，原始数据均保留。
+- [ ] **4. 处理升级遗留意图。** v4 及更早版本 pending 若目标文件已是 pending.metadata.digest，则完成原有提交恢复，记录 legacy_unassessed；若尚未发布，则自动任务候选回到评测，不按旧意图先写文件，人工写入仍按原恢复契约。无法辨明来源的未发布意图保留并阻塞，不能假定人工豁免。补测升级遇到两种意图和外部文件变更，原始数据均保留。
 - [ ] **5. 验证 GREEN。** 测试注入意图持久化、文件替换、绑定报告前后停机；重启只生成一次目录/日志/索引，报告绑定最终 digest/generation。改阈值后的待提交授权失效，已提交意图可恢复；当前旧页变更仍走冲突而非自动覆盖。
 - [ ] **6. 提交。** `git commit -m "feat: guard evaluated wiki commits and recover report bindings"`。
 

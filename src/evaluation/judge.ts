@@ -7,17 +7,41 @@ import '@deepseek-ai/dsh-subagent'
 import type { SubagentActivation } from '@deepseek-ai/dsh-subagent'
 import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
 import type { ObjectJsonSchema, JsonSchemaNode } from '@deepseek-ai/dsh-tools'
+import { defineTool, valueSchemaSpecToJsonSchema } from '@deepseek-ai/dsh-tools'
+import type { ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
 import { randomUUID } from 'node:crypto'
 import type { Config } from '../config.ts'
 import { LylflowError } from '../error.ts'
-import { DimensionResult, JudgeAssessment } from './types.ts'
+import {
+  DimensionResult,
+  JudgeAssessment,
+  ClaimCheck,
+  CheckRequest,
+} from './types.ts'
+import type { EvidenceObservation } from './types.ts'
 import type { EvaluationInput, JudgeIdentity } from './types.ts'
 import { buildJudgePrompt } from './rubric.ts'
 
 /** An assessment implementation owns cancellation and releases its Session before settling. */
 export interface JudgePort {
   readonly identity: JudgeIdentity
-  assess(input: EvaluationInput, signal: AbortSignal): Promise<JudgeAssessment>
+  assess(
+    input: EvaluationInput,
+    runtime: JudgeRuntime,
+    signal: AbortSignal,
+  ): Promise<JudgeAssessment>
+}
+
+/** Host functions available exclusively to the isolated investigating Judge. */
+export interface JudgeRuntime {
+  runId: string
+  plan(claims: ClaimCheck[]): void
+  executeRound(
+    requests: CheckRequest[],
+    signal: AbortSignal,
+  ): Promise<EvidenceObservation[]>
+  observations(): EvidenceObservation[]
+  recordUsage?(inputTokens: number | null, outputTokens: number | null): void
 }
 
 const processMissing = () => ({
@@ -41,6 +65,7 @@ const Output = JudgeAssessment.extend({
 export function validateJudgeAssessment(
   raw: unknown,
   input: EvaluationInput,
+  observations: EvidenceObservation[] = [],
 ): JudgeAssessment {
   const parsed = Output.safeParse(raw)
   if (!parsed.success)
@@ -58,6 +83,14 @@ export function validateJudgeAssessment(
         parsed.data.dimensions.retrievalQuality ?? processMissing(),
     },
   })
+  if (
+    new Set(assessment.checks.map((claim) => claim.claimId)).size !==
+    assessment.checks.length
+  )
+    throw new LylflowError(
+      'EVALUATION_INVALID',
+      'Judge claim IDs must be unique',
+    )
   const known = new Set([
     input.candidate.candidateId,
     ...input.sources.map((source) => source.ref.id),
@@ -66,6 +99,9 @@ export function validateJudgeAssessment(
     ...input.retrievalIds,
     ...input.evidenceRecords.map((record) => record.id),
     ...(input.previous ? [input.previous.pageId] : []),
+    ...observations
+      .filter((item) => item.status === 'available' && item.complete)
+      .map((item) => item.evidenceId),
   ])
   const references = [
     ...Object.values(assessment.dimensions).flatMap(
@@ -74,6 +110,10 @@ export function validateJudgeAssessment(
     ...assessment.toolCalls.flatMap((call) => call.evidenceIds),
     ...assessment.change.evidenceIds,
     ...assessment.findings.flatMap((finding) => finding.evidenceIds),
+    ...assessment.checks.flatMap((claim) => [
+      ...claim.supportingIds,
+      ...claim.refutingIds,
+    ]),
   ]
   if (references.some((id) => !known.has(id)))
     throw new LylflowError(
@@ -83,8 +123,68 @@ export function validateJudgeAssessment(
   return assessment
 }
 
-const string: JsonSchemaNode = { type: 'string' }
-const evidenceIds: JsonSchemaNode = { type: 'array', items: string }
+const string = { type: 'string' } as const
+const evidenceIds = { type: 'array', items: string } as const
+const requiredString = { ...string, required: true } as const
+const requiredIds = { ...evidenceIds, required: true } as const
+const claimSchema = {
+  type: 'object',
+  properties: {
+    claimId: requiredString,
+    text: requiredString,
+    dimensions: {
+      type: 'array',
+      required: true,
+      items: {
+        type: 'string',
+        enum: [
+          'toolAccuracy',
+          'resultQuality',
+          'contentDifference',
+          'sourceCredibility',
+          'completeness',
+          'consistency',
+          'retrievalQuality',
+        ],
+      },
+    },
+    required: { type: 'boolean', required: true },
+    status: {
+      type: 'string',
+      required: true,
+      enum: ['supported', 'refuted', 'unresolved'],
+    },
+    supportingIds: requiredIds,
+    refutingIds: requiredIds,
+    reason: requiredString,
+  },
+  additionalProperties: false,
+} as const satisfies ValueSchemaSpec
+const requestSchema = {
+  type: 'object',
+  properties: {
+    checkId: requiredString,
+    claimId: requiredString,
+    reason: requiredString,
+    kind: {
+      type: 'string',
+      required: true,
+      enum: [
+        'read_source',
+        'read_repository',
+        'read_wiki',
+        'search_wiki',
+        'read_trace',
+        'read_retrieval',
+        'run_verification',
+      ],
+    },
+    handle: requiredString,
+    query: string,
+    cursor: string,
+  },
+  additionalProperties: false,
+} as const satisfies ValueSchemaSpec
 const dimension: JsonSchemaNode = {
   type: 'object',
   properties: {
@@ -102,6 +202,7 @@ const dimension: JsonSchemaNode = {
 const outputSchema: ObjectJsonSchema = {
   type: 'object',
   properties: {
+    checks: { type: 'array', items: valueSchemaSpecToJsonSchema(claimSchema) },
     dimensions: {
       type: 'object',
       properties: {
@@ -173,7 +274,7 @@ const outputSchema: ObjectJsonSchema = {
       },
     },
   },
-  required: ['dimensions', 'toolCalls', 'change', 'findings'],
+  required: ['dimensions', 'toolCalls', 'change', 'findings', 'checks'],
   additionalProperties: false,
 }
 
@@ -195,16 +296,50 @@ export function createJudge(
       'Configure the DSH default model before evaluating knowledge',
     )
   const selection = { ...defaults.currentSelection() }
-  const identity = Object.freeze({
-    provider: selection.provider,
-    model: selection.model,
-  })
+  const identity = Object.freeze({ ...selection })
   return {
     identity,
-    async assess(input, signal) {
+    async assess(input, runtime, callerSignal) {
+      const stop = new AbortController()
+      const signal = AbortSignal.any([callerSignal, stop.signal])
       signal.throwIfAborted()
       const parentId = SessionId(randomUUID())
       const childId = SessionId(randomUUID())
+      let requestFailure: LylflowError | undefined
+      const stopStream = ctx.on('llm/stream', async function* (options, next) {
+        if (options.sessionId !== childId) {
+          yield* next()
+          return
+        }
+        if (
+          Buffer.byteLength(
+            JSON.stringify({
+              messages: options.messages,
+              tools: options.tools,
+              system: options.system,
+            }),
+          ) > config.evaluation.inputBytes
+        ) {
+          requestFailure = new LylflowError(
+            'EVALUATION_INPUT_LIMIT',
+            'Judge request exceeds the model context byte budget',
+          )
+          stop.abort(requestFailure)
+          throw requestFailure
+        }
+        let usage: { inputTokens: number; outputTokens: number } | undefined
+        try {
+          for await (const chunk of next()) {
+            if (chunk.type === 'usage') usage = chunk.usage
+            yield chunk
+          }
+        } finally {
+          runtime.recordUsage?.(
+            usage?.inputTokens ?? null,
+            usage?.outputTokens ?? null,
+          )
+        }
+      })
       const unlisten = ctx.on('agent/created', ({ agent }) => {
         if (agent.id !== parentId && agent.id !== childId) return undefined
         setSandboxMode(agent.session, 'read-only')
@@ -221,6 +356,69 @@ export function createJudge(
             'Judge requires read-only sandbox policy without writable roots',
           )
         tools.restrict({ allow: [] })
+        if (agent.id === childId) {
+          agent.ctx.effect(() =>
+            tools.register(
+              defineTool({
+                name: 'judge_plan',
+                description:
+                  'Plan claims to verify. Host-required claims cannot be removed or weakened. Planning does not count as evidence.',
+                parameters: {
+                  claims: { type: 'array', items: claimSchema, required: true },
+                },
+                output: {
+                  schema: { type: 'string' },
+                  render: (_args, value) => [{ type: 'text', text: value }],
+                },
+                async execute(args) {
+                  try {
+                    runtime.plan(ClaimCheck.array().parse(args.claims))
+                    return JSON.stringify({
+                      runId: runtime.runId,
+                      status: 'planned',
+                    })
+                  } catch (error) {
+                    stop.abort(error)
+                    throw error
+                  }
+                },
+              }),
+            ),
+          )
+          agent.ctx.effect(() =>
+            tools.register(
+              defineTool({
+                name: 'judge_check',
+                description:
+                  'Execute a nonempty round of scoped evidence checks. Choose subsequent checks from observed evidence. Uses Host-issued handles only; calls and failures consume shared budgets.',
+                parameters: {
+                  requests: {
+                    type: 'array',
+                    items: requestSchema,
+                    required: true,
+                  },
+                },
+                output: {
+                  schema: { type: 'string' },
+                  render: (_args, value) => [{ type: 'text', text: value }],
+                },
+                async execute(args, exec) {
+                  try {
+                    return JSON.stringify(
+                      await runtime.executeRound(
+                        CheckRequest.array().parse(args.requests),
+                        exec.signal,
+                      ),
+                    )
+                  } catch (error) {
+                    stop.abort(error)
+                    throw error
+                  }
+                },
+              }),
+            ),
+          )
+        }
         return undefined
       })
       let activation: SubagentActivation | undefined
@@ -264,6 +462,7 @@ export function createJudge(
         })
         if (signal.aborted) await activation.dispose()
         const result = await activation.result
+        if (requestFailure) throw requestFailure
         signal.throwIfAborted()
         if (
           result.stopReason !== 'completed' ||
@@ -282,8 +481,13 @@ export function createJudge(
             'EVALUATION_REPORT_LIMIT',
             'Judge output exceeds the report byte limit',
           )
-        return validateJudgeAssessment(result.structured, input)
+        return validateJudgeAssessment(
+          result.structured,
+          input,
+          runtime.observations(),
+        )
       } finally {
+        stopStream()
         signal.removeEventListener('abort', abort)
         unlisten()
         try {

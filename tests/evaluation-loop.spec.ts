@@ -10,6 +10,8 @@ import { judgeResponse, judgeInput } from './fixtures/evaluation-response.mjs'
 import cases from './fixtures/evaluation-cases.json'
 import example from '../config.example.json'
 import { makeEvaluationFixture } from './helpers/evaluation.ts'
+import { createActiveEvidenceTools } from './helpers/active-evaluation.ts'
+import { createEvidenceHandles } from '../src/evaluation/evidence-tools.ts'
 import { ConfigSchema } from '../src/config.ts'
 import { SqliteStore } from '../src/sqlite-store.ts'
 import { EvaluationStore } from '../src/evaluation/store.ts'
@@ -69,12 +71,14 @@ test.each(cases)(
               },
       })
       const config = ConfigSchema.parse({ ...example, agentPreset: 'fixture' })
+      input.evidenceHandles = createEvidenceHandles(input, config)
       const store = new EvaluationStore(records, config.evaluation)
       store.saveCandidate(candidate)
       const report = await new EvaluationService(
         store,
         config.evaluation,
         createJudge(ctx, config, root),
+        createActiveEvidenceTools,
       ).evaluate(input, new AbortController().signal)
       expect(report.decision.kind).toBe(fixture.expectedDecision)
       for (const reason of fixture.expectedReasons)
@@ -125,11 +129,15 @@ test.each(['middle', 'all'])(
     git('commit', '-m', 'Fixture documents')
     const commit = git('rev-parse', 'HEAD')
     const assessed: string[] = []
+    const runs = new Set<string>()
     const { ctx } = await createLoopHost(root, async (options) => {
       const input = judgeInput(options)
       if (!input) return { summary: 'Knowledge from the supplied document' }
       const source = input.sources[0].body
-      assessed.push(source)
+      if (!runs.has(input.runId)) {
+        assessed.push(source)
+        runs.add(input.runId)
+      }
       return judgeResponse(options, {
         scores: {
           resultQuality:

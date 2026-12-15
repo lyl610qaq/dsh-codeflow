@@ -15,7 +15,7 @@
 - [总计划的 Global Constraints](../2026-12-03-agent-as-judge.md#global-constraints) 全部适用，版本、预算和范围以总计划为唯一维护位置；本分计划不引入覆盖值。
 - 结果/来源/完整度/一致性门槛分别为 90/90/80/90；工具与召回提醒线为 80，仅标注；差异度不设入库门槛。
 - 使用隔离工作区；模型与嵌入不占项目写锁；正文或策略改变不得复用失效报告；原始 raw 不删除。
-- 当前状态：主动取证修订待执行；此前冻结证据评测已由 `ef3cabc` 实现。以 [总计划的合并状态](../2026-12-03-agent-as-judge.md#合并后的实施状态) 区分已交付能力与本轮修订待办。
+- 当前状态：主动取证代码已实现，自动验证与渲染验收分别记录；当前 Windows 锁屏阻止渲染验收。最终验收完成前，不把任务级清单标为完成；见 [总计划状态](../2026-12-03-agent-as-judge.md#合并后的实施状态)。
 
 ## Review Focus
 
@@ -40,7 +40,7 @@
 
 现有 `/doc` 的 doc 增加 `evaluation: {status:'unassessed'|'assessed'|'pending'|'rejected'; summary?:EvaluationSummary}`，只匹配当前文件 digest+generation；`/queue` items 增加 knowledgeSummary 与评测阶段诊断，保留既有字段兼容。两个 status 命令返回同一 task 汇总，详情走分页接口。KB 客户端补丁定义 `EvaluationSummaryView({kb, evaluation})` 与 `EvaluationReportView({kb, reportId})` 两个组件，现有 DocView/任务列表调用，ProjectConflicts 处理 202 决议进度。
 
-主动调查展示与质量结论分开：`GET /dsh-kb/api/evaluations/investigation?kb=repo-N&runId=...&cursor=...` 返回 `{ok:true,state:InvestigationState,items:EvidenceObservation[],nextCursor?:string}`，观察只返回脱敏的有界摘录，不泄露候选全文/凭据。`/queue` 增加 evaluationInvestigation 摘要；inconclusive 显示“证据不足，待补充”，failed 显示“评测服务失败”，不显示“低质量淘汰”。报告展示主张→检查→证据→七维结论，以及调用/轮次/时长和停止原因；token 未知显示未知。旧页仍按旧版报告展示，候选的缺证状态仅挂在对应任务/冲突，不覆盖旧页评分。
+主动调查展示与质量结论分开：`GET /dsh-kb/api/evaluations/investigation?kb=repo-N&runId=...&cursor=...` 返回 `{ok:true,kbId,runId,state:InvestigationState,items:EvidenceObservation[],nextCursor?:string}`；`GET /dsh-kb/api/evaluations/checks?kb=repo-N&runId=...&cursor=...` 分页返回实际 CheckExecution，游标分别绑定项目、runId 和列表种类，观察只返回脱敏的有界摘录，不泄露候选全文/凭据。`/queue` 增加 evaluationInvestigation 摘要，优先读取 `evaluation-task-investigations:<repoId>` 的当前检查点；inconclusive 显示“证据不足，待补充”，failed 显示“评测服务失败”，不显示“低质量淘汰”。报告展示主张→检查→证据→七维结论，以及调用/轮次/时长和停止原因；token 未知显示未知。旧页仍按旧版报告展示，候选的缺证状态仅挂在对应任务/冲突，不覆盖旧页评分。
 
 - [ ] **1. 写失败测试。** API 测试创建 A/B 项目，B 的 reportId 在 A 查询返回 404，不泄露分数；缺 kb 拒绝；任务筛选前后游标按实际扫描记录推进。当前页改为新摘要后返回 unassessed。UI 测试断言低工具分显示“已收录，过程有低分项”，rejected 显示“知识未收录”，unavailable/not_applicable 分别显示“数据不足”/“不适用”，无报告显示“未评测”，Recall=null 不显示 0% 或 100%。
 - [ ] **2. 验证 RED。** `pnpm exec vitest run tests/evaluation-api.spec.ts tests/evaluation-client.spec.ts tests/kb-api.spec.ts tests/kb-client.spec.ts`。
@@ -48,6 +48,10 @@
 - [ ] **4. 实现补丁展示。** 通过 pnpm 的临时 patch 工作目录修改固定依赖的 `client/index.js` 并运行该包 build-client.mjs，同步更新 bundle patch，不手改安装后的 node_modules。在 DocView 和现有任务入口展示七维与原因、报告展开；不新增仪表盘。报告文本按普通文本渲染，证据 URL 只使用应用允许的同项目链接；切换 kb/reportId 取消旧请求并核对响应身份。202 决议显示已排队，完成后刷新页和任务。
 - [ ] **5. 验证 GREEN。** 重跑测试；增加跨项目 runId、观察分页、主张/反证展开、预算耗尽与服务失败标签、unknown token 用量和旧页报告不被候选覆盖。模拟慢响应及注入文本，确保不串库、不执行。build 与 check:kb-client 预期输出 `Patched source, upstream bundle and Lylflow bundle match`。
 - [ ] **6. 提交。** `git commit -m "feat: expose evaluation reports and wiki quality annotations"`。
+
+## 当前验证
+
+2026-12-10：API、评测客户端、既有 KB API/客户端四文件 12 用例与 typecheck 通过；patch 源码及 bundle 经临时 pnpm patch 生成，check:kb-client 验证一致。覆盖跨项目/调查游标、响应字节上限、脱敏、分页、反证、unknown token、失败类别及慢分页响应。实际命令见 [验证记录](../../../verification/agent-as-judge.md#api-and-client-checks)；组装页面渲染检查和最终集成仍在进行，未创建提交。
 
 ## 回填与后续
 

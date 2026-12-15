@@ -116,7 +116,11 @@ export function createRunner(
           store.task(task.id)?.revision !== task.revision
         )
           return
-        if (
+          if (error instanceof LylflowError && ['LYLFLOW_EVALUATION_INCONCLUSIVE', 'LYLFLOW_EVALUATION_INPUT_LIMIT'].includes(error.code)) {
+            store.save({ ...task, revision: task.revision + 1, state: 'blocked', resumeAt: 'writing_wiki', error: error.message }, task.revision)
+            return
+          }
+          if (
           error instanceof LylflowError &&
           error.code === 'LYLFLOW_EVALUATION_RETRY'
         ) {
@@ -235,11 +239,13 @@ export function createRunner(
         )
       if (!task || task.state !== 'blocked' || !task.resumeAt)
         throw new Error('Task is not retryable')
+      const { evaluationRetry: _evaluationRetry, ...evidence } = task.evidence
       store.save(
         {
           ...task,
           state: task.resumeAt,
           attempts: 0,
+          evidence,
           nextAt: 0,
           revision: task.revision + 1,
         },

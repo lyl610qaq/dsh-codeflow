@@ -2,11 +2,12 @@
 import { DatabaseSync, backup } from 'node:sqlite'
 import { mkdirSync, existsSync, renameSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { Task, State } from './store.ts'
 import { LylflowError } from './error.ts'
 /** Monotonic plugin database generation; earlier runtimes reject newer records. */
-export const SCHEMA_VERSION = 4
+export const SCHEMA_VERSION = 5
 
 export class SqliteStore {
   private readonly db: DatabaseSync
@@ -72,6 +73,55 @@ export class SqliteStore {
       PRAGMA user_version=${SCHEMA_VERSION};
       DELETE FROM records WHERE collection='wiki-snapshot-refs' AND id IN (SELECT id FROM records WHERE collection='tasks' AND json_extract(value,'$.state') IN ('completed','cancelled'));
     `)
+  }
+  /** @returns An identity that changes after this connection writes or another connection commits. */
+  changeToken(): string {
+    return (
+      String(
+        this.db.prepare('SELECT total_changes() AS changes').get()?.changes,
+      ) +
+      ':' +
+      String(this.db.prepare('PRAGMA data_version').get()?.data_version)
+    )
+  }
+  /** Identify the managed searchable corpus without including task or evaluation bookkeeping.
+   * @param repoId Owning project's exact storage namespace.
+   * @returns Streaming digest of vectors and their page revisions and eligibility records.
+   */
+  projectCorpusToken(repoId: string): string {
+    const hash = createHash('sha256')
+    const statement = this.db.prepare(
+      'SELECT value FROM records WHERE collection=? AND id=?',
+    )
+    const rows = this.db
+      .prepare('SELECT id,value FROM records WHERE collection=? ORDER BY id')
+      .iterate('vectors:' + repoId)
+    for (const row of rows) {
+      const id = String(row.id)
+      hash.update(JSON.stringify([id, String(row.value)]))
+      for (const collection of [
+        'pages:' + repoId,
+        'wiki-generations',
+        'evaluation-eligibility:' + repoId,
+      ])
+        hash.update(
+          JSON.stringify([
+            collection,
+            statement.get(collection, id)?.value ?? null,
+          ]),
+        )
+      const denied = this.db
+        .prepare('SELECT id,value FROM records WHERE collection=? ORDER BY id')
+        .iterate(
+          'evaluation-denied:' +
+            repoId +
+            ':' +
+            createHash('sha256').update(id).digest('hex'),
+        )
+      for (const entry of denied)
+        hash.update(JSON.stringify([String(entry.id), String(entry.value)]))
+    }
+    return hash.digest('hex')
   }
   /** @returns A parsed record, fetched only by its primary key. */
   get<T>(collection: string, id: string, schema: z.ZodType<T>): T | undefined {

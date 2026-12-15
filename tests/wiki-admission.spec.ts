@@ -12,6 +12,9 @@ import { WikiIndex } from '../src/wiki/vector-index.ts'
 import { compileWikiPage } from '../src/wiki/compile.ts'
 import { makeEvaluationFixture } from './helpers/evaluation.ts'
 import { Task } from '../src/store.ts'
+import { archive } from '../src/wiki/project.ts'
+import { createTaskEvidenceTools } from '../src/evaluation/evidence-tools.ts'
+import { createActiveJudge } from './helpers/active-evaluation.ts'
 
 test.each([20, 100])(
   'good content with tool score %i is admitted; rejected content never changes it',
@@ -25,7 +28,18 @@ test.each([20, 100])(
       records,
       { maxBytes: 100000, pageSize: 10, exclusive: true },
       undefined,
-      new EvaluationAdmission(evaluations, () => config.evaluation),
+      new EvaluationAdmission(
+        evaluations,
+        () => config.evaluation,
+        (input) =>
+          createTaskEvidenceTools(input, {
+            task,
+            config,
+            wiki,
+            index,
+            store: evaluations,
+          }),
+      ),
     )
     const index = new WikiIndex(
       records,
@@ -68,11 +82,9 @@ test.each([20, 100])(
       async readSource() {
         return 'source'
       },
-      judge: {
-        identity: f.judge,
-        async assess(
-          input: import('../src/evaluation/types.ts').EvaluationInput,
-        ) {
+      judge: createActiveJudge(
+        f.judge,
+        (input: import('../src/evaluation/types.ts').EvaluationInput) => {
           const assessment = structuredClone(f.assessment)
           for (const key of Object.keys(
             assessment.dimensions,
@@ -94,9 +106,11 @@ test.each([20, 100])(
           }
           return assessment
         },
-      },
+      ),
     }
     try {
+      await archive(root, task.target.repoId, 'source.md', 'source')
+      await archive(root, task.target.repoId, 'new.md', 'new source')
       const first = await compileWikiPage(
         {
           task,

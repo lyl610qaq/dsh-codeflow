@@ -6,11 +6,12 @@ import { z } from 'zod'
 import { SqliteStore } from '../src/sqlite-store.ts'
 import { EvaluationStore } from '../src/evaluation/store.ts'
 import { EvaluationAdmission } from '../src/evaluation/admission.ts'
-import { EvaluationReport } from '../src/evaluation/types.ts'
+import { ActiveEvaluationReport } from '../src/evaluation/types.ts'
 import {
   candidateDigest,
   evaluationFingerprint,
   stableDigest,
+  reportFingerprint,
 } from '../src/evaluation/rules.ts'
 import { decideEvaluation } from '../src/evaluation/policy.ts'
 import { makeEvaluationFixture } from './helpers/evaluation.ts'
@@ -21,8 +22,23 @@ function fixture() {
   f.candidate.expectedDigest = null
   f.candidate.expectedGeneration = null
   f.input.candidate = f.candidate
-  const report = EvaluationReport.parse({
-    schemaVersion: 1,
+  const requestFingerprint = evaluationFingerprint(f.input, f.policy, f.judge)
+  const report = ActiveEvaluationReport.parse({
+    schemaVersion: 2,
+    runId: 'run-1',
+    requestFingerprint,
+    reportFingerprint: reportFingerprint(requestFingerprint, 'investigation-1'),
+    investigationDigest: 'investigation-1',
+    usage: {
+      calls: 1,
+      rounds: 1,
+      evidenceBytes: 50,
+      verificationRuns: 0,
+      elapsedMs: 5,
+      inputTokens: null,
+      outputTokens: null,
+    },
+    stopReason: 'evidence_sufficient',
     reportId: 'report-1',
     candidateId: f.candidate.candidateId,
     repoId: f.candidate.repoId,
@@ -42,29 +58,62 @@ function fixture() {
   return { ...f, report }
 }
 
-test('authorization binds candidate content, baseline and current policy', () => {
+const freshTools = () => ({
+  async validateInvestigationEvidence() {
+    return { valid: true, evidenceVersions: [] }
+  },
+})
+
+function persist(store: EvaluationStore, f: ReturnType<typeof fixture>) {
+  f.report.inputDigest = stableDigest(f.input)
+  f.report.requestFingerprint = evaluationFingerprint(
+    f.input,
+    f.policy,
+    f.judge,
+  )
+  f.report.reportFingerprint = reportFingerprint(
+    f.report.requestFingerprint,
+    f.report.investigationDigest,
+  )
+  store.saveCandidate(f.candidate)
+  store.saveInput(f.report.reportId, f.input)
+  store.saveInvestigation(f.candidate.repoId, {
+    runId: f.report.runId,
+    requestFingerprint: f.report.requestFingerprint,
+    policyDigest: f.report.policyDigest,
+    status: 'sufficient',
+    checks: f.assessment.checks,
+    evidenceIds: ['raw-1'],
+    usage: f.report.usage,
+    stopReason: 'evidence_sufficient',
+    investigationDigest: f.report.investigationDigest,
+  })
+  store.saveReport(f.report)
+}
+
+test('authorization binds candidate content, baseline and current policy', async () => {
   const f = fixture(),
     records = new SqliteStore(':memory:')
   const store = new EvaluationStore(records, f.policy)
-  const admission = new EvaluationAdmission(store, () => f.policy)
+  const admission = new EvaluationAdmission(store, () => f.policy, freshTools)
   store.saveCandidate(f.candidate)
-  expect(() => admission.authorize(f.candidate, f.report.reportId)).toThrow(
-    /report/i,
-  )
-  store.saveReport(f.report)
-  const token = admission.authorize(f.candidate, f.report.reportId)
-  expect(() =>
+  await expect(
+    admission.authorize(f.candidate, f.report.reportId),
+  ).rejects.toThrow(/report/i)
+  persist(store, f)
+  const token = await admission.authorize(f.candidate, f.report.reportId)
+  await expect(
     admission.authorize(
       { ...f.candidate, body: 'modified' },
       f.report.reportId,
     ),
-  ).toThrow()
-  expect(() =>
+  ).rejects.toThrow()
+  await expect(
     admission.authorize(
       { ...f.candidate, expectedGeneration: 2 },
       f.report.reportId,
     ),
-  ).toThrow()
+  ).rejects.toThrow()
   f.policy.thresholds.resultQuality++
   expect(() => admission.assertCurrent(token, null)).toThrow(/policy/i)
   records.close()
@@ -75,7 +124,7 @@ test('evaluated writes bind exact file generation; manual edits do not inherit s
   const f = fixture(),
     records = new SqliteStore(':memory:')
   const store = new EvaluationStore(records, f.policy),
-    admission = new EvaluationAdmission(store, () => f.policy)
+    admission = new EvaluationAdmission(store, () => f.policy, freshTools)
   const wiki = new Wiki(
     root,
     records,
@@ -84,9 +133,8 @@ test('evaluated writes bind exact file generation; manual edits do not inherit s
     admission,
   )
   try {
-    store.saveCandidate(f.candidate)
-    store.saveReport(f.report)
-    const token = admission.authorize(f.candidate, f.report.reportId)
+    persist(store, f)
+    const token = await admission.authorize(f.candidate, f.report.reportId)
     const result = await wiki.writeEvaluated(
       f.candidate,
       token,
@@ -139,7 +187,7 @@ test('evaluated writes preserve meaningful leading and trailing whitespace and r
   f.candidate.body = '    indented code  \n\n'
   f.report.candidateDigest = candidateDigest(f.candidate)
   const store = new EvaluationStore(records, f.policy),
-    admission = new EvaluationAdmission(store, () => f.policy)
+    admission = new EvaluationAdmission(store, () => f.policy, freshTools)
   const wiki = new Wiki(
     root,
     records,
@@ -148,9 +196,8 @@ test('evaluated writes preserve meaningful leading and trailing whitespace and r
     admission,
   )
   try {
-    store.saveCandidate(f.candidate)
-    store.saveReport(f.report)
-    const token = admission.authorize(f.candidate, f.report.reportId)
+    persist(store, f)
+    const token = await admission.authorize(f.candidate, f.report.reportId)
     await expect(
       wiki.writeIfRevision(
         f.candidate.pageId,

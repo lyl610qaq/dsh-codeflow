@@ -19,11 +19,86 @@ export function judgeInput(options) {
   return JSON.parse(prompt.slice(start + evidenceMarker.length))
 }
 
+/** Read actual Host tool observations from the model's accumulated conversation. */
+export function judgeObservations(options) {
+  const found = new Map()
+  const visit = (value) => {
+    if (typeof value === 'string') {
+      if (value.startsWith('[') || value.startsWith('{')) {
+        try {
+          visit(JSON.parse(value))
+        } catch {
+          /* Ordinary text is not a tool JSON payload. */
+        }
+      }
+    } else if (Array.isArray(value)) value.forEach(visit)
+    else if (value && typeof value === 'object') {
+      if (
+        typeof value.evidenceId === 'string' &&
+        typeof value.checkId === 'string' &&
+        typeof value.excerpt === 'string'
+      )
+        found.set(value.evidenceId, value)
+      else Object.values(value).forEach(visit)
+    }
+  }
+  visit(options.messages)
+  return [...found.values()]
+}
+
 /** Construct scores only after recognizing the dedicated Judge role and its exact evidence IDs. */
 export function judgeResponse(options, fixture = {}) {
   const input = judgeInput(options)
   if (!input) return undefined
-  const sourceIds = input.sources.map((source) => source.ref.id)
+  const observations = judgeObservations(options)
+  const sourceIds = observations
+    .filter((item) => item.status === 'available' && item.complete)
+    .map((item) => item.evidenceId)
+  const checked = new Set(observations.map((item) => item.locator))
+  const relevant = input.evidenceHandles.filter((handle) =>
+    ['read_source', 'read_wiki', 'search_wiki'].includes(handle.kind),
+  )
+  const missing = relevant.filter((handle) => !checked.has(handle.locator))
+  if (missing.length) {
+    // Source results are observed before the fixture chooses comparison and rule checks.
+    const firstSources = missing.filter(
+      (handle) =>
+        handle.kind === 'read_source' &&
+        !handle.locator.startsWith('project-rules:'),
+    )
+    const selected = firstSources.length ? firstSources : missing
+    return {
+      __tool: 'judge_check',
+      args: {
+        requests: selected.map((handle, index) => ({
+          checkId: 'fixture-check-' + observations.length + '-' + index,
+          claimId:
+            (handle.locator.startsWith('project-rules:')
+              ? input.requiredChecks.find((claim) => claim.claimId === 'rules')
+                  ?.claimId
+              : handle.kind === 'search_wiki' || handle.kind === 'read_wiki'
+                ? input.requiredChecks.find(
+                    (claim) => claim.claimId === 'comparison',
+                  )?.claimId
+                : input.requiredChecks.find(
+                    (claim) =>
+                      claim.claimId.startsWith('source:') &&
+                      claim.text.includes(handle.locator),
+                  )?.claimId) ??
+            input.requiredChecks[0]?.claimId ??
+            'source',
+          reason: firstSources.length
+            ? 'Check candidate assertions against source bytes'
+            : 'Check comparison scope after observing source evidence',
+          kind: handle.kind,
+          handle: handle.handle,
+          ...(handle.kind === 'search_wiki'
+            ? { query: input.candidate.title }
+            : {}),
+        })),
+      },
+    }
+  }
   const scored = (score, evidenceIds = sourceIds) => ({
     status: 'scored',
     score,
@@ -56,7 +131,9 @@ export function judgeResponse(options, fixture = {}) {
     sourceCredibility: scored(fixture.scores?.sourceCredibility ?? 90),
     completeness: scored(fixture.scores?.completeness ?? 80),
     consistency:
-      input.previous || input.related.length
+      input.previous ||
+      input.related.length ||
+      observations.some((item) => item.comparisonScope?.pageIds.length)
         ? scored(fixture.scores?.consistency ?? 90)
         : unavailable(
             'not_applicable',
@@ -83,5 +160,12 @@ export function judgeResponse(options, fixture = {}) {
       evidenceIds: sourceIds,
     },
     findings: [],
+    checks: input.requiredChecks.map((claim) => ({
+      ...claim,
+      status: sourceIds.length ? 'supported' : 'unresolved',
+      supportingIds: sourceIds,
+      refutingIds: [],
+      reason: 'Explicit offline fixture conclusion after actual scoped reads',
+    })),
   }
 }

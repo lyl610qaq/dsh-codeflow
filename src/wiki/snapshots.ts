@@ -145,6 +145,76 @@ export class WikiSnapshots {
           digest: digest(encoded[i]!),
         })),
       })
+      if (admissions && this.wiki.admission) {
+        const members = []
+        for (const page of pages) {
+          const authorization = admissions.get(page.pageId)
+          if (
+            !authorization ||
+            authorization.candidate.repoId !== repoId ||
+            authorization.candidate.pageId !== page.pageId ||
+            authorization.candidate.title !== page.title ||
+            authorization.candidate.body !==
+              `Snapshot ${snapshotId}; source ${sourceCommit}.\n\n${page.body}` ||
+            (recovery && authorization.candidate.taskId !== recovery.taskId)
+          )
+            throw new LylflowError(
+              'EVALUATION_ADMISSION',
+              'Snapshot pages differ from their authorized candidates',
+            )
+          members.push({
+            ...authorization,
+            current: await this.wiki.read(page.pageId, true),
+          })
+        }
+        let tokens
+        try {
+          tokens = this.wiki.admission.beginBatch(repoId, snapshotId, members)
+        } catch (error) {
+          if (
+            error instanceof LylflowError &&
+            error.code === 'LYLFLOW_WIKI_CONFLICT'
+          ) {
+            for (const member of members) {
+              const current = await this.wiki.read(
+                member.candidate.pageId,
+                true,
+              )
+              const generation = current
+                ? (this.wiki.store.get(
+                    'wiki-generations',
+                    current.id,
+                    z.number(),
+                  ) ?? 0)
+                : null
+              if (
+                (current?.digest ?? null) !== member.token.expectedDigest ||
+                generation !== member.token.expectedGeneration
+              ) {
+                const result = await this.wiki.writeEvaluated(
+                  member.candidate,
+                  member.token,
+                  signal,
+                )
+                if (result.kind === 'conflict')
+                  throw new LylflowError(
+                    'WIKI_CONFLICT',
+                    'Human revision preserved; resolve candidate ' +
+                      result.candidateId,
+                  )
+                break
+              }
+            }
+          }
+          throw error
+        }
+        members.forEach((member, index) =>
+          admissions.set(member.candidate.pageId, {
+            candidate: member.candidate,
+            token: tokens[index]!,
+          }),
+        )
+      }
       await this.prune(repoId, bytes, snapshotId)
       // Reserve generation bytes before any files can survive an interruption.
       this.wiki.store.put('wiki-snapshots', snapshotId, snapshot)

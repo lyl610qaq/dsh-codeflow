@@ -13,6 +13,8 @@ import type { Config as PluginConfig } from './config.ts'
 import { SqliteStore } from './sqlite-store.ts'
 import { EvaluationStore } from './evaluation/store.ts'
 import { EvaluationAdmission } from './evaluation/admission.ts'
+import { EvaluationInvestigation } from './wiki/kb-protocol.ts'
+import { createTaskEvidenceTools } from './evaluation/evidence-tools.ts'
 import { createIntake } from './intake.ts'
 import { createRunner } from './runner.ts'
 import { createStages } from './stages.ts'
@@ -106,7 +108,7 @@ export async function apply(ctx: Context, input: PluginConfig) {
   })
   try {
     await writeFile(
-      resolve(config.dataRoot, 'config.v3-backup.json'),
+      resolve(config.dataRoot, 'config.v4-backup.json'),
       JSON.stringify(input, null, 2) + '\n',
       { flag: 'wx' },
     )
@@ -123,7 +125,7 @@ export async function apply(ctx: Context, input: PluginConfig) {
   cleanups.push(() => managementOperations.close())
   const catalog = new ProjectCatalog(config.dataRoot, config.wikiRoot, store)
   const evaluations = new EvaluationStore(store, config.evaluation)
-  const wiki = new Wiki(
+  const wiki: Wiki = new Wiki(
     config.wikiRoot,
     store,
     {
@@ -135,7 +137,26 @@ export async function apply(ctx: Context, input: PluginConfig) {
       historyVersions: config.wikiLimits.historyVersions,
     },
     catalog,
-    new EvaluationAdmission(evaluations, () => config.evaluation),
+    new EvaluationAdmission(
+      evaluations,
+      () => config.evaluation,
+      (input) => {
+        const task = store.task(input.candidate.taskId)
+        if (!task)
+          throw new LylflowError(
+            'EVALUATION_ADMISSION',
+            'Evidence task is unavailable',
+          )
+        return createTaskEvidenceTools(input, {
+          task,
+          wiki,
+          index,
+          store: evaluations,
+          config,
+          commandPort: commandPort(ctx),
+        })
+      },
+    ),
   )
   cleanups.push(() => wiki.close())
   await wiki.recover()
@@ -286,6 +307,24 @@ export async function apply(ctx: Context, input: PluginConfig) {
     },
   )
   cleanups.push(() => runner.close())
+  function taskStatus(id: string) {
+    const task = runner.status(id)
+    if (!task) return undefined
+    const investigation = store.get(
+      'evaluation-task-investigations:' + task.target.repoId,
+      task.id,
+      EvaluationInvestigation,
+    )
+    return investigation
+      ? {
+          ...task,
+          evidence: {
+            ...task.evidence,
+            evaluationInvestigation: investigation,
+          },
+        }
+      : task
+  }
   for (const repo of config.repositories) {
     const source = sources.get(repo.sourceId)
     if (!source) continue
@@ -426,14 +465,12 @@ export async function apply(ctx: Context, input: PluginConfig) {
       {
         name: 'wiki-init-status',
         description: 'Read Wiki initialization status',
-        handler: async (raw: string) =>
-          JSON.stringify(runner.status(raw.trim())),
+        handler: async (raw: string) => JSON.stringify(taskStatus(raw.trim())),
       },
       {
         name: 'lylflow-status',
         description: 'Read requirement task status',
-        handler: async (raw: string) =>
-          JSON.stringify(runner.status(raw.trim())),
+        handler: async (raw: string) => JSON.stringify(taskStatus(raw.trim())),
       },
       {
         name: 'wiki-init-retry',

@@ -63,7 +63,7 @@ test('fails explicitly when line comparison exceeds its deterministic work budge
   )
 })
 
-test('rejects corrupt core sources and fails evaluation for unavailable integrity evidence', () => {
+test('rejects corrupt core sources and leaves unavailable integrity evidence inconclusive', () => {
   const f = makeEvaluationFixture()
   f.facts.sourceIntegrity.status = 'invalid'
   expect(decideEvaluation(f.facts, f.assessment, f.policy).kind).toBe(
@@ -71,7 +71,7 @@ test('rejects corrupt core sources and fails evaluation for unavailable integrit
   )
   f.facts.sourceIntegrity.status = 'unavailable'
   expect(() => decideEvaluation(f.facts, f.assessment, f.policy)).toThrowError(
-    expect.objectContaining({ code: 'LYLFLOW_EVALUATION_INVALID' }),
+    expect.objectContaining({ code: 'LYLFLOW_EVALUATION_INCONCLUSIVE' }),
   )
 })
 

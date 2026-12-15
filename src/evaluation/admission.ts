@@ -2,10 +2,15 @@
 import { z } from 'zod'
 import type { WikiPage } from '../wiki/provider.ts'
 import { LylflowError } from '../error.ts'
-import { candidateDigest, stableDigest } from './rules.ts'
+import {
+  candidateDigest,
+  evaluationFingerprint,
+  reportFingerprint,
+  stableDigest,
+} from './rules.ts'
 import type { EvaluationStore } from './store.ts'
 import type { EvaluationPolicy } from './policy.ts'
-import type { Candidate, EvaluationReport } from './types.ts'
+import type { Candidate, EvaluationInput, EvaluationReport } from './types.ts'
 
 export const AdmissionToken = z.object({
   repoId: z.string(),
@@ -17,6 +22,12 @@ export const AdmissionToken = z.object({
   policyDigest: z.string(),
   expectedDigest: z.string().nullable(),
   expectedGeneration: z.number().int().nonnegative().nullable(),
+  investigationDigest: z.string().default(''),
+  evidenceVersions: z
+    .array(z.object({ locator: z.string(), version: z.string() }))
+    .default([]),
+  metadataToken: z.string().nullable().default(null),
+  batchId: z.string().optional(),
 })
 export type AdmissionToken = z.infer<typeof AdmissionToken>
 const Binding = z.object({
@@ -24,19 +35,213 @@ const Binding = z.object({
   generation: z.number().int().nonnegative(),
   reportId: z.string(),
 })
+const PublicationBatch = z.object({
+  repoId: z.string(),
+  taskId: z.string(),
+  snapshotId: z.string(),
+  batchId: z.string(),
+  tokens: z.array(AdmissionToken).min(1),
+})
+
+/** Freshness reads run before entering the provider's project write queue. */
+export interface AdmissionEvidenceTools {
+  validateInvestigationEvidence(
+    repoId: string,
+    runId: string,
+    signal: AbortSignal,
+  ): Promise<{
+    valid: boolean
+    reason?: string
+    evidenceVersions?: { locator: string; version: string }[]
+  }>
+}
 
 export class EvaluationAdmission {
   constructor(
     readonly store: EvaluationStore,
     readonly currentPolicy: () => EvaluationPolicy,
+    readonly evidenceTools?: (input: EvaluationInput) => AdmissionEvidenceTools,
   ) {}
+
+  /** Check whether a Host publication intent already owns this task's exact generation.
+   * @param repoId Owning project.
+   * @param snapshotId Complete immutable generation identity.
+   * @param taskId Original publishing task.
+   * @returns Whether the validated batch intent has begun.
+   */
+  batchBegun(repoId: string, snapshotId: string, taskId: string): boolean {
+    const id = stableDigest([repoId, snapshotId, taskId])
+    const batch = this.store.readChunked(
+      'evaluation-publication-batches:' + repoId,
+      id,
+      PublicationBatch,
+    )
+    if (!batch) return false
+    if (
+      batch.repoId !== repoId ||
+      batch.taskId !== taskId ||
+      batch.snapshotId !== snapshotId ||
+      batch.batchId !== id
+    )
+      throw new LylflowError(
+        'EVALUATION_ADMISSION',
+        'Publication batch identity differs from its project or task',
+      )
+    return true
+  }
+
+  /** Begin one durable publication after all targets and evidence versions were read under the snapshot lock.
+   * @param repoId Owning project; every member must belong to it and one task.
+   * @param snapshotId Immutable generation whose pages are being projected.
+   * @param members Complete candidate, authorization and observed target set.
+   * @returns Exact batch tokens retained for all resumed writes.
+   */
+  beginBatch(
+    repoId: string,
+    snapshotId: string,
+    members: {
+      candidate: Candidate
+      token: AdmissionToken
+      current: WikiPage | null
+    }[],
+  ): AdmissionToken[] {
+    const taskId = members[0]?.token.taskId
+    if (
+      !taskId ||
+      new Set(members.map((item) => item.token.pageId)).size !== members.length
+    )
+      throw new LylflowError(
+        'EVALUATION_ADMISSION',
+        'Publication batch must contain unique project pages',
+      )
+    const batchId = stableDigest([repoId, snapshotId, taskId])
+    const tokens = members.map(({ candidate, token }) => {
+      if (
+        candidate.repoId !== repoId ||
+        token.repoId !== repoId ||
+        token.taskId !== taskId ||
+        candidate.taskId !== taskId ||
+        candidate.pageId !== token.pageId ||
+        candidate.candidateId !== token.candidateId ||
+        candidateDigest(candidate) !== token.candidateDigest ||
+        candidate.expectedDigest !== token.expectedDigest ||
+        candidate.expectedGeneration !== token.expectedGeneration ||
+        (token.batchId !== undefined && token.batchId !== batchId)
+      )
+        throw new LylflowError(
+          'EVALUATION_ADMISSION',
+          'Publication batch member differs from its project, candidate or task',
+        )
+      return AdmissionToken.parse({ ...token, batchId })
+    })
+    const collection = 'evaluation-publication-batches:' + repoId
+    const current = this.store.readChunked(
+      collection,
+      batchId,
+      PublicationBatch,
+    )
+    if (current) {
+      if (
+        !this.batchBegun(repoId, snapshotId, taskId) ||
+        stableDigest(current.tokens) !== stableDigest(tokens)
+      )
+        throw new LylflowError(
+          'EVALUATION_ADMISSION',
+          'Publication batch tokens changed after its intent began',
+        )
+      for (const [index, token] of tokens.entries()) {
+        this.assertReport(token)
+        const observed = members[index]!.current
+        const binding = this.store.records.get(
+          'evaluation-bindings:' + repoId,
+          token.reportId,
+          z.object({
+            pageId: z.string(),
+            digest: z.string(),
+            generation: z.number(),
+          }),
+        )
+        if (binding) {
+          const generation = observed
+            ? (this.store.records.get(
+                'wiki-generations',
+                observed.id,
+                z.number(),
+              ) ?? 0)
+            : null
+          if (
+            !observed ||
+            binding.pageId !== token.pageId ||
+            observed.digest !== binding.digest ||
+            generation !== binding.generation
+          )
+            throw new LylflowError(
+              'WIKI_CONFLICT',
+              'Committed publication revision changed before recovery',
+            )
+        } else this.assertCurrent(token, observed)
+      }
+      return tokens
+    }
+    for (const member of members) {
+      if (member.token.batchId !== undefined)
+        throw new LylflowError(
+          'EVALUATION_ADMISSION',
+          'Publication token references a missing batch intent',
+        )
+      if (this.assertReport(member.token).schemaVersion !== 2)
+        throw new LylflowError(
+          'EVALUATION_ADMISSION',
+          'New publication batches require active investigation reports',
+        )
+      this.assertCurrent(member.token, member.current)
+    }
+    this.store.writeChunked(collection, batchId, {
+      repoId,
+      taskId,
+      snapshotId,
+      batchId,
+      tokens,
+    })
+    return tokens
+  }
+
+  private assertBatchToken(token: AdmissionToken): void {
+    if (token.batchId === undefined) return
+    const batch = this.store.readChunked(
+      'evaluation-publication-batches:' + token.repoId,
+      token.batchId,
+      PublicationBatch,
+    )
+    const saved = batch?.tokens.find((item) => item.pageId === token.pageId)
+    if (
+      !batch ||
+      batch.repoId !== token.repoId ||
+      batch.taskId !== token.taskId ||
+      batch.batchId !== token.batchId ||
+      batch.batchId !==
+        stableDigest([batch.repoId, batch.snapshotId, batch.taskId]) ||
+      !saved ||
+      stableDigest(saved) !== stableDigest(token)
+    )
+      throw new LylflowError(
+        'EVALUATION_ADMISSION',
+        'Authorization differs from its durable publication batch',
+      )
+  }
 
   /** Grant writing only for matching content, baseline and current deployment policy.
    * @param candidate Persisted semantic candidate, including its original page revision.
    * @param reportId Accepted report from this candidate's task and project.
+   * @param signal Cancels evidence freshness reads before authorization.
    * @returns Host-owned authorization; no request handler accepts tokens from clients.
    */
-  authorize(candidate: Candidate, reportId: string): AdmissionToken {
+  async authorize(
+    candidate: Candidate,
+    reportId: string,
+    signal: AbortSignal = new AbortController().signal,
+  ): Promise<AdmissionToken> {
+    signal.throwIfAborted()
     const report = this.store.report(candidate.repoId, reportId)
     const saved = this.store.candidate(candidate.repoId, candidate.candidateId)
     if (
@@ -60,6 +265,74 @@ export class EvaluationAdmission {
         'EVALUATION_POLICY',
         'Evaluation policy changed; evaluate this candidate again',
       )
+    if (report.schemaVersion !== 2)
+      throw new LylflowError(
+        'EVALUATION_ADMISSION',
+        'New authorization requires an active investigation report',
+      )
+    const run = this.store.investigation(candidate.repoId, report.runId)
+    const input =
+      this.store.input(candidate.repoId, reportId) ??
+      this.store.input(candidate.repoId, report.runId)
+    if (
+      !run ||
+      !input ||
+      run.status !== 'sufficient' ||
+      run.stopReason !== 'evidence_sufficient' ||
+      run.investigationDigest !== report.investigationDigest ||
+      run.requestFingerprint !== report.requestFingerprint ||
+      run.policyDigest !== report.policyDigest ||
+      report.stopReason !== 'evidence_sufficient' ||
+      stableDigest(input) !== report.inputDigest ||
+      candidateDigest(input.candidate) !== report.candidateDigest ||
+      input.candidate.repoId !== candidate.repoId ||
+      input.candidate.taskId !== candidate.taskId ||
+      input.candidate.expectedDigest !== candidate.expectedDigest ||
+      input.candidate.expectedGeneration !== candidate.expectedGeneration ||
+      evaluationFingerprint(input, this.currentPolicy(), report.judge) !==
+        report.requestFingerprint ||
+      reportFingerprint(
+        report.requestFingerprint,
+        report.investigationDigest,
+      ) !== report.reportFingerprint
+    )
+      throw new LylflowError(
+        'EVALUATION_ADMISSION',
+        'Accepted report has no matching sufficient investigation and input',
+      )
+    if (!this.evidenceTools)
+      throw new LylflowError(
+        'EVALUATION_ADMISSION',
+        'Evidence freshness validation is unavailable',
+      )
+    const metadataToken = report.ruleFacts.coverage.evidence.some(
+      (item) => item.kind === 'search_wiki' && item.status === 'available',
+    )
+      ? this.store.records.projectCorpusToken(candidate.repoId)
+      : null
+    const freshness = await this.evidenceTools(
+      input,
+    ).validateInvestigationEvidence(candidate.repoId, report.runId, signal)
+    signal.throwIfAborted()
+    if (!freshness.valid)
+      throw new LylflowError(
+        'EVALUATION_EVIDENCE_CHANGED',
+        freshness.reason ??
+          'Investigation evidence changed before authorization',
+      )
+    if (report.policyDigest !== stableDigest(this.currentPolicy()))
+      throw new LylflowError(
+        'EVALUATION_POLICY',
+        'Evaluation policy changed during evidence validation',
+      )
+    if (
+      metadataToken !== null &&
+      metadataToken !== this.store.records.projectCorpusToken(candidate.repoId)
+    )
+      throw new LylflowError(
+        'EVALUATION_EVIDENCE_CHANGED',
+        'Project searchable corpus changed during evidence validation',
+      )
     return AdmissionToken.parse({
       repoId: candidate.repoId,
       taskId: candidate.taskId,
@@ -70,6 +343,9 @@ export class EvaluationAdmission {
       policyDigest: report.policyDigest,
       expectedDigest: candidate.expectedDigest,
       expectedGeneration: candidate.expectedGeneration,
+      investigationDigest: report.investigationDigest,
+      evidenceVersions: freshness.evidenceVersions ?? [],
+      metadataToken,
     })
   }
 
@@ -78,6 +354,7 @@ export class EvaluationAdmission {
    * @returns Matching accepted report; missing or inconsistent records fail recovery.
    */
   assertReport(token: AdmissionToken): EvaluationReport {
+    this.assertBatchToken(token)
     const report = this.store.report(token.repoId, token.reportId)
     if (
       !report ||
@@ -86,7 +363,9 @@ export class EvaluationAdmission {
       report.pageId !== token.pageId ||
       report.taskId !== token.taskId ||
       report.candidateDigest !== token.candidateDigest ||
-      report.policyDigest !== token.policyDigest
+      report.policyDigest !== token.policyDigest ||
+      (report.schemaVersion === 2 &&
+        report.investigationDigest !== token.investigationDigest)
     )
       throw new LylflowError(
         'EVALUATION_ADMISSION',
@@ -112,11 +391,6 @@ export class EvaluationAdmission {
    */
   assertCurrent(token: AdmissionToken, current: WikiPage | null): void {
     this.assertReport(token)
-    if (token.policyDigest !== stableDigest(this.currentPolicy()))
-      throw new LylflowError(
-        'EVALUATION_POLICY',
-        'Evaluation policy changed before commit',
-      )
     const generation = current
       ? (this.store.records.get('wiki-generations', current.id, z.number()) ??
         0)
@@ -129,6 +403,57 @@ export class EvaluationAdmission {
         'WIKI_CONFLICT',
         'Wiki baseline changed after evaluation',
       )
+    if (token.batchId !== undefined) return
+    if (token.policyDigest !== stableDigest(this.currentPolicy()))
+      throw new LylflowError(
+        'EVALUATION_POLICY',
+        'Evaluation policy changed before commit',
+      )
+    if (
+      token.metadataToken !== null &&
+      token.metadataToken !==
+        this.store.records.projectCorpusToken(token.repoId)
+    )
+      throw new LylflowError(
+        'EVALUATION_EVIDENCE_CHANGED',
+        'Project searchable corpus changed before commit',
+      )
+    for (const evidence of token.evidenceVersions) {
+      if (!evidence.locator.startsWith('projects/repo-' + token.repoId + '/'))
+        throw new LylflowError(
+          'EVALUATION_ADMISSION',
+          'Evidence version belongs to another project',
+        )
+      if (evidence.locator === token.pageId) {
+        if (!current || current.digest + ':' + generation !== evidence.version)
+          throw new LylflowError(
+            'EVALUATION_EVIDENCE_CHANGED',
+            'Selected Wiki evidence changed before commit',
+          )
+        continue
+      }
+      const metadata = this.store.records.get(
+        'pages:' + token.repoId,
+        evidence.locator,
+        z.object({ digest: z.string(), generation: z.number().optional() }),
+      )
+      const evidenceGeneration =
+        this.store.records.get(
+          'wiki-generations',
+          evidence.locator,
+          z.number(),
+        ) ??
+        metadata?.generation ??
+        0
+      if (
+        !metadata ||
+        metadata.digest + ':' + evidenceGeneration !== evidence.version
+      )
+        throw new LylflowError(
+          'EVALUATION_EVIDENCE_CHANGED',
+          'Related Wiki evidence changed before commit',
+        )
+    }
   }
 
   /** Bind only inside the provider commit transaction, including recovered commits.

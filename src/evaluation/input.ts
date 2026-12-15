@@ -7,12 +7,13 @@ import type { Config } from '../config.ts'
 import { projectRules } from '../wiki/project.ts'
 import { digest } from '../ids.ts'
 import { LylflowError } from '../error.ts'
-import { AttemptId, EvaluationInput } from './types.ts'
+import { AttemptId, EvaluationInput, ClaimCheck } from './types.ts'
 import type { Candidate, SourceRef } from './types.ts'
 import type { EvaluationStore } from './store.ts'
 import { stableDigest } from './rules.ts'
 import { readToolTraces } from './trace.ts'
 import { listRetrievals, loadRetrievalReferences } from './retrieval.ts'
+import { createEvidenceHandles } from './evidence-tools.ts'
 
 /** Freeze complete content evidence and bounded process excerpts for one assessment.
  * @param candidate Semantic candidate and intended page revision.
@@ -105,7 +106,11 @@ export async function buildEvaluationInput(
     store,
     candidate.repoId,
     candidate.taskId,
-  ).filter((record) => record.snapshot.purpose !== 'related')
+  ).filter(
+    (record) =>
+      record.snapshot.purpose === 'requirement' ||
+      record.snapshot.purpose === 'disclosure',
+  )
   const referenceFile = config.repositories.find(
     (repo) => repo.repoId === candidate.repoId,
   )?.retrievalReferenceFile
@@ -131,7 +136,8 @@ export async function buildEvaluationInput(
         reference: references.find(
           (ref) =>
             ref.queryDigest === record.snapshot.queryDigest &&
-            ref.snapshotDigest === record.snapshot.snapshotDigest &&
+            !!ref.corpusSnapshotDigest &&
+            ref.corpusSnapshotDigest === record.snapshot.corpusSnapshotDigest &&
             ref.baselineSha === record.snapshot.baselineSha,
         ),
       }),
@@ -199,6 +205,43 @@ export async function buildEvaluationInput(
     },
     rubricVersion: 1,
   })
+  input.requiredChecks = [
+    ...sources.map((source) => ({
+      claimId: 'source:' + source.ref.id,
+      text: 'Verify candidate assertions against source ' + source.ref.locator,
+      dimensions: [
+        'resultQuality',
+        'sourceCredibility',
+        'completeness',
+      ] as const,
+      required: true,
+      status: 'unresolved' as const,
+      supportingIds: [],
+      refutingIds: [],
+      reason: 'Core source requires active verification',
+    })),
+    {
+      claimId: 'rules',
+      text: 'Verify the candidate follows applicable project rules',
+      dimensions: ['resultQuality', 'completeness'],
+      required: true,
+      status: 'unresolved',
+      supportingIds: [],
+      refutingIds: [],
+      reason: 'Project rules require explicit coverage',
+    },
+    {
+      claimId: 'comparison',
+      text: 'Compare the candidate with the actual previous version and bounded same-project knowledge',
+      dimensions: ['consistency'],
+      required: true,
+      status: 'unresolved',
+      supportingIds: [],
+      refutingIds: [],
+      reason: 'Comparison scope must be checked before declaring consistency',
+    },
+  ].map((claim) => ClaimCheck.parse(claim))
+  input.evidenceHandles = createEvidenceHandles(input, config)
   let encodedBytes = Buffer.byteLength(JSON.stringify(input))
   if (encodedBytes > inputBytes)
     throw new LylflowError(

@@ -4,6 +4,7 @@ import type { SqliteStore } from '../sqlite-store.ts'
 import type { WikiPage } from './provider.ts'
 import { LylflowError } from '../error.ts'
 import { setImmediate } from 'node:timers/promises'
+import { createHash } from 'node:crypto'
 import { buildRetrievalSnapshot } from '../evaluation/retrieval.ts'
 import type { RetrievalSnapshot } from '../evaluation/retrieval.ts'
 import { canIndexRevision } from '../evaluation/eligibility.ts'
@@ -18,6 +19,12 @@ const Vector = z.object({
   model: z.string(),
   generation: z.number().default(0),
   vector: z.array(z.number().finite()),
+})
+type Vector = z.infer<typeof Vector>
+const Catalog = z.object({
+  pending: z.boolean().optional(),
+  generation: z.number().default(0),
+  digest: z.string(),
 })
 export interface Embedder {
   model: string
@@ -46,10 +53,98 @@ export class WikiIndex {
       !norm(vector) ||
       !Number.isFinite(norm(vector))
     )
-      throw new LylflowError(
-        'VECTOR',
-        'Invalid embedding dimensions or values',
+      throw new LylflowError('VECTOR', 'Invalid embedding dimensions or values')
+  }
+  private eligible(repo: string, item: Vector, model: string) {
+    if (!item.id.startsWith('projects/repo-' + repo + '/')) return false
+    if (item.model !== model || item.vector.length !== this.limits.dimensions)
+      return false
+    const length = norm(item.vector)
+    if (!length || !Number.isFinite(length)) return false
+    if (
+      !canIndexRevision(this.store, repo, item.id, item.digest, item.generation)
+    )
+      return false
+    const catalog = this.store.get('pages:' + repo, item.id, Catalog)
+    return (
+      !catalog ||
+      (!catalog.pending &&
+        catalog.generation === item.generation &&
+        catalog.digest === item.digest)
+    )
+  }
+  private async scanCorpus(
+    repo: string,
+    model: string,
+    token: string,
+    signal: AbortSignal,
+    visit: (item: Vector) => boolean | Promise<boolean>,
+  ): Promise<string | null> {
+    const digest = createHash('sha256').update(JSON.stringify({ repo, model }))
+    let cursor = ''
+    for (;;) {
+      signal.throwIfAborted()
+      if (this.store.changeToken() !== token || this.provider.model !== model)
+        return null
+      const rows = this.store.page(
+        'vectors:' + repo,
+        cursor,
+        this.limits.maxRows,
+        this.limits.maxBytes,
       )
+      if (!rows.length) break
+      for (const row of rows) {
+        cursor = row.id
+        const item = Vector.parse(row.value)
+        if (item.id !== row.id || !this.eligible(repo, item, model)) continue
+        digest.update(
+          JSON.stringify([item.id, item.digest, item.generation, item.model]),
+        )
+        if (!(await visit(item))) return null
+      }
+      await setImmediate(undefined, { signal })
+    }
+    return this.store.changeToken() === token && this.provider.model === model
+      ? digest.digest('hex')
+      : null
+  }
+  /** Validate the current corpus using actual files, without running another query.
+   * @param repo Owning project.
+   * @param signal Cancels paged scans and file observation.
+   * @returns Query-independent identity, or unavailable when files, metadata or model changed.
+   */
+  async currentCorpus(
+    repo: string,
+    signal: AbortSignal,
+  ): Promise<{
+    corpusSnapshotDigest: string | null
+    model: string
+    coverage: { status: 'complete' | 'unavailable'; reason: string }
+  }> {
+    const model = this.provider.model
+    const token = this.store.changeToken()
+    const corpusSnapshotDigest = await this.scanCorpus(
+      repo,
+      model,
+      token,
+      signal,
+      async (item) => {
+        const page = await this.wiki.read(item.id)
+        signal.throwIfAborted()
+        return page?.id === item.id && page.digest === item.digest
+      },
+    )
+    return {
+      corpusSnapshotDigest,
+      model,
+      coverage: {
+        status: corpusSnapshotDigest === null ? 'unavailable' : 'complete',
+        reason:
+          corpusSnapshotDigest === null
+            ? 'Corpus files, metadata or embedding model changed during validation'
+            : 'Current eligible vector identities matched their observed files',
+      },
+    }
   }
   async index(repo: string, id: string, signal: AbortSignal) {
     if (!id.startsWith('projects/repo-' + repo + '/'))
@@ -138,6 +233,26 @@ export class WikiIndex {
     } = {},
   ): Promise<{ pages: WikiPage[]; snapshot: RetrievalSnapshot }> {
     const model = this.provider.model
+    const token = this.store.changeToken()
+    const unavailable = () => ({
+      pages: [],
+      snapshot: buildRetrievalSnapshot({
+        repoId: repo,
+        query,
+        model,
+        topK: this.limits.topK,
+        baselineSha: context.baselineSha ?? null,
+        purpose: context.purpose ?? 'requirement',
+        corpusSnapshotDigest: null,
+        ranked: [],
+        injected: [],
+        coverage: {
+          status: 'unavailable',
+          reason:
+            'Corpus changed during retrieval; no consistent corpus identity is available',
+        },
+      }),
+    })
     const vector = await this.provider.embed(query, signal)
     signal.throwIfAborted()
     if (this.provider.model !== model)
@@ -146,6 +261,7 @@ export class WikiIndex {
         'Embedding model changed during retrieval; retry with the current model',
       )
     this.valid(vector)
+    if (this.store.changeToken() !== token) return unavailable()
     const queryNorm = norm(vector)
     const hits: {
       id: string
@@ -153,49 +269,13 @@ export class WikiIndex {
       generation: number
       score: number
     }[] = []
-    let cursor = ''
-    for (;;) {
-      signal.throwIfAborted()
-      const page = this.store.page(
-        'vectors:' + repo,
-        cursor,
-        this.limits.maxRows,
-        this.limits.maxBytes,
-      )
-      if (!page.length) break
-      for (const row of page) {
-        cursor = row.id
-        const item = Vector.parse(row.value)
-        if (
-          !canIndexRevision(
-            this.store,
-            repo,
-            item.id,
-            item.digest,
-            item.generation,
-          )
-        )
-          continue
-        const catalog = this.store.get(
-          'pages:' + repo,
-          item.id,
-          z.object({
-            pending: z.boolean().optional(),
-            generation: z.number().default(0),
-            digest: z.string(),
-          }),
-        )
-        if (catalog?.pending) continue
-        if (
-          catalog &&
-          (catalog.generation !== item.generation ||
-            catalog.digest !== item.digest)
-        )
-          continue
-        if (item.model !== model || item.vector.length !== vector.length)
-          continue
+    const corpusSnapshotDigest = await this.scanCorpus(
+      repo,
+      model,
+      token,
+      signal,
+      (item) => {
         const itemNorm = norm(item.vector)
-        if (!itemNorm || !Number.isFinite(itemNorm)) continue
         const score = item.vector.reduce(
           (sum, value, i) =>
             sum + (value / itemNorm) * (vector[i]! / queryNorm),
@@ -209,15 +289,17 @@ export class WikiIndex {
         })
         hits.sort((a, b) => b.score - a.score)
         if (hits.length > this.limits.topK) hits.pop()
-      }
-      await setImmediate(undefined, { signal })
-    }
+        return true
+      },
+    )
+    if (corpusSnapshotDigest === null) return unavailable()
     const results: WikiPage[] = []
     const injected: RetrievalSnapshot['injected'] = []
     let bytes = 2
     for (const hit of hits) {
       signal.throwIfAborted()
       const page = await this.wiki.read(hit.id)
+      if (this.store.changeToken() !== token) return unavailable()
       const catalog = this.store.get(
         'pages:' + repo,
         hit.id,
@@ -228,7 +310,8 @@ export class WikiIndex {
         }),
       )
       if (
-        page?.digest === hit.digest &&
+        page?.id === hit.id &&
+        page.digest === hit.digest &&
         canIndexRevision(
           this.store,
           repo,
@@ -241,9 +324,7 @@ export class WikiIndex {
             catalog.digest === hit.digest &&
             catalog.generation === hit.generation))
       ) {
-        const sources = z
-          .array(z.string())
-          .safeParse(page.frontmatter?.sources)
+        const sources = z.array(z.string()).safeParse(page.frontmatter?.sources)
         const excerpt = {
           id: page.id,
           title: page.title,
@@ -258,9 +339,7 @@ export class WikiIndex {
         }
         const separator = results.length ? 1 : 0
         const room =
-          (this.limits.contextBytes ?? this.limits.maxBytes) -
-          bytes -
-          separator
+          (this.limits.contextBytes ?? this.limits.maxBytes) - bytes - separator
         if (Buffer.byteLength(JSON.stringify(excerpt)) > room) continue
         let lower = 0
         let upper = page.body.length
@@ -295,9 +374,10 @@ export class WikiIndex {
           sources: excerpt.sources,
           truncated: excerpt.truncated,
         })
-      }
+      } else return unavailable()
     }
     signal.throwIfAborted()
+    if (this.store.changeToken() !== token) return unavailable()
     if (this.provider.model !== model)
       throw new LylflowError(
         'VECTOR_MODEL_CHANGED',
@@ -312,6 +392,7 @@ export class WikiIndex {
         topK: this.limits.topK,
         baselineSha: context.baselineSha ?? null,
         purpose: context.purpose ?? 'requirement',
+        corpusSnapshotDigest,
         ranked: hits.map(({ id, ...hit }) => ({ pageId: id, ...hit })),
         injected,
         coverage: {

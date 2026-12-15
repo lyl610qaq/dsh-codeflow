@@ -4,11 +4,12 @@ import type { Task } from '../store.ts'
 import type { Wiki } from './provider.ts'
 import type { WikiIndex } from './vector-index.ts'
 import type { Config } from '../config.ts'
-import { Candidate, EvaluationInput } from '../evaluation/types.ts'
+import { Candidate } from '../evaluation/types.ts'
 import type { SourceRef } from '../evaluation/types.ts'
 import type { EvaluationStore } from '../evaluation/store.ts'
 import type { JudgePort } from '../evaluation/judge.ts'
 import { EvaluationService } from '../evaluation/service.ts'
+import { createTaskEvidenceTools } from '../evaluation/evidence-tools.ts'
 import { buildEvaluationInput } from '../evaluation/input.ts'
 import { EvaluationAdmission } from '../evaluation/admission.ts'
 import { stableDigest } from '../evaluation/rules.ts'
@@ -46,6 +47,7 @@ export async function compileWikiPage(
     evaluations: EvaluationStore
     judge: JudgePort
     config: Config
+    commandPort?: import('../verify.ts').CommandPort
     compile(prompt: string, signal: AbortSignal): Promise<string>
     readSource(ref: SourceRef, signal: AbortSignal): Promise<string>
   },
@@ -53,6 +55,17 @@ export async function compileWikiPage(
 ): Promise<KnowledgeResult> {
   const { task, source, body, path } = request
   const { wiki, index, evaluations, judge, config } = deps
+  const artifactSource =
+    !source.startsWith('raw/') ||
+    z
+      .object({ kind: z.literal('feedback') })
+      .safeParse(task.evidence.wikiSource).success
+  if (artifactSource)
+    evaluations.writeChunked(
+      'evaluation-source-artifacts:' + task.target.repoId,
+      digest(body),
+      { body, originLocator: source },
+    )
   const pageId = 'projects/repo-' + task.target.repoId + '/' + path
   const candidateId = stableDigest([
     task.id,
@@ -132,7 +145,9 @@ export async function compileWikiPage(
         {
           id: 'source:' + digest(body),
           kind: 'raw',
-          locator: source,
+          locator: artifactSource
+            ? 'evaluation-source:' + digest(body)
+            : source,
           digest: digest(body),
         },
       ],
@@ -147,41 +162,75 @@ export async function compileWikiPage(
   }
   let report
   try {
-    let input = evaluations.readChunked(
+    if (
+      artifactSource &&
+      candidate.sourceRefs.some(
+        (ref) => ref.locator === source && ref.digest === digest(body),
+      )
+    ) {
+      candidate = Candidate.parse({
+        ...candidate,
+        sourceRefs: candidate.sourceRefs.map((ref) =>
+          ref.locator === source && ref.digest === digest(body)
+            ? { ...ref, locator: 'evaluation-source:' + ref.digest }
+            : ref,
+        ),
+      })
+      evaluations.saveCandidate(candidate)
+    }
+    const input = await buildEvaluationInput(
+      candidate,
+      {
+        task,
+        wiki,
+        index,
+        store: evaluations,
+        config,
+        async readSource(ref, readSignal) {
+          if (ref.id === 'source:' + digest(body)) return body
+          return deps.readSource(ref, readSignal)
+        },
+      },
+      signal,
+    )
+    evaluations.writeChunked(
       'evaluation-frozen-inputs:' + candidate.repoId,
       candidateId,
-      EvaluationInput,
+      input,
     )
-    if (!input) {
-      input = await buildEvaluationInput(
-        candidate,
-        {
+    report = await new EvaluationService(
+      evaluations,
+      config.evaluation,
+      judge,
+      (input) =>
+        createTaskEvidenceTools(input, {
           task,
           wiki,
           index,
           store: evaluations,
           config,
-          async readSource(ref, readSignal) {
-            if (ref.id === 'source:' + digest(body) && ref.locator === source)
-              return body
-            return deps.readSource(ref, readSignal)
-          },
-        },
-        signal,
-      )
-      evaluations.writeChunked(
-        'evaluation-frozen-inputs:' + candidate.repoId,
-        candidateId,
-        input,
-      )
-    }
-    report = await new EvaluationService(
-      evaluations,
-      config.evaluation,
-      judge,
+          commandPort: deps.commandPort,
+        }),
+      (state) => {
+        task.evidence.evaluationInvestigation = {
+          candidateId,
+          runId: state.runId,
+          status: state.status,
+          stopReason: state.stopReason,
+          usage: state.usage,
+        }
+      },
     ).evaluate(input, signal)
   } catch (error) {
     signal.throwIfAborted()
+    if (
+      error instanceof LylflowError &&
+      [
+        'LYLFLOW_EVALUATION_INCONCLUSIVE',
+        'LYLFLOW_EVALUATION_INPUT_LIMIT',
+      ].includes(error.code)
+    )
+      throw error
     const prior = z
       .object({ candidateId: z.string(), attempts: z.number() })
       .safeParse(task.evidence.evaluationRetry).data
@@ -219,7 +268,7 @@ export async function compileWikiPage(
       )
     const written = await wiki.writeEvaluated(
       candidate,
-      admission.authorize(candidate, report.reportId),
+      await admission.authorize(candidate, report.reportId, signal),
       signal,
     )
     if (written.kind === 'conflict') {

@@ -23,18 +23,51 @@ import {
   createConflictEvaluator,
 } from '../src/evaluation/conflicts.ts'
 import { z } from 'zod'
+import type { CommandPort } from '../src/verify.ts'
+import { createTaskEvidenceTools } from '../src/evaluation/evidence-tools.ts'
+import { createActiveJudge } from './helpers/active-evaluation.ts'
+
+function gitPort(): CommandPort {
+  return {
+    async run(argv, cwd) {
+      const text = execFileSync(argv[0]!, argv.slice(1), {
+        cwd,
+        encoding: 'utf8',
+      })
+      return { code: 0, empty: true, lossy: false, text, stdout: text }
+    },
+  }
+}
 
 test('progressive generation cannot publish a rejected page or bypass admission', async () => {
   const root = await mkdtemp(join(tmpdir(), 'judge-snapshot-')),
     records = new SqliteStore(':memory:')
-  const config = ConfigSchema.parse({ ...example, wikiRoot: root })
+  const config = ConfigSchema.parse({
+    ...example,
+    wikiRoot: root,
+    dataRoot: join(root, 'data'),
+    repositories: [{ ...example.repositories[0], localPath: root }],
+  })
   const evaluations = new EvaluationStore(records, config.evaluation)
+  const commandPort = gitPort()
   const wiki = new Wiki(
     root,
     records,
     { maxBytes: 100000, pageSize: 10, exclusive: true },
     undefined,
-    new EvaluationAdmission(evaluations, () => config.evaluation),
+    new EvaluationAdmission(
+      evaluations,
+      () => config.evaluation,
+      (input) =>
+        createTaskEvidenceTools(input, {
+          task: { id: input.candidate.taskId, target: config.repositories[0]! },
+          config,
+          wiki,
+          index,
+          store: evaluations,
+          commandPort,
+        }),
+    ),
   )
   const index = new WikiIndex(
     records,
@@ -47,8 +80,7 @@ test('progressive generation cannot publish a rejected page or bypass admission'
     },
     { maxRows: 10, maxBytes: records.maxRecordBytes, dimensions: 1, topK: 1 },
   )
-  const commit = 'a'.repeat(40),
-    text = 'export const value = 1\n'
+  const text = 'export const value = 1\n'
   const manifest = {
     version: 1 as const,
     repoId: '123456',
@@ -58,6 +90,25 @@ test('progressive generation cannot publish a rejected page or bypass admission'
     ],
     exclude: [],
   }
+  const command = (args: string[]) =>
+    execFileSync('git', args, { cwd: root, encoding: 'utf8' })
+  command(['init', '--quiet'])
+  command(['config', 'core.autocrlf', 'false'])
+  await mkdir(join(root, 'src'))
+  await writeFile(join(root, 'src/store.ts'), text)
+  await writeFile(join(root, 'manifest.json'), JSON.stringify(manifest))
+  command(['add', 'src/store.ts', 'manifest.json'])
+  command([
+    '-c',
+    'user.name=Fixture',
+    '-c',
+    'user.email=fixture@example.invalid',
+    'commit',
+    '--quiet',
+    '-m',
+    'source',
+  ])
+  const commit = command(['rev-parse', 'HEAD']).trim()
   const input = {
     manifest,
     commit,
@@ -92,30 +143,28 @@ test('progressive generation cannot publish a rejected page or bypass admission'
     state: 'writing_wiki',
     revision: 0,
     attempts: 0,
-    evidence: {},
+    evidence: { importCommit: commit },
     nextAt: 0,
   })
   let rejected = false
-  const judge = {
-    identity: makeEvaluationFixture().judge,
-    async assess(
-      evidence: import('../src/evaluation/types.ts').EvaluationInput,
-    ) {
+  const judge = createActiveJudge(
+    makeEvaluationFixture().judge,
+    (evidence: import('../src/evaluation/types.ts').EvaluationInput) => {
       const value = makeEvaluationFixture().assessment
       for (const dimension of Object.values(value.dimensions))
-        dimension.evidenceIds = []
+        dimension.evidenceIds = evidence.sources.map((source) => source.ref.id)
       value.toolCalls = []
-      value.change.evidenceIds = []
+      value.change.evidenceIds = evidence.sources.map((source) => source.ref.id)
       if (rejected && evidence.candidate.pageId.includes('/sources/'))
         value.dimensions.resultQuality = {
           status: 'scored' as const,
           score: 89,
           reason: 'Unsupported body',
-          evidenceIds: [],
+          evidenceIds: evidence.sources.map((source) => source.ref.id),
         }
       return value
     },
-  }
+  )
   try {
     const snapshots = new WikiSnapshots(wiki, config.wikiDisclosure)
     await expect(
@@ -125,7 +174,7 @@ test('progressive generation cannot publish a rejected page or bypass admission'
     const plan = await prepareSnapshotEvaluation(
       input,
       pages,
-      { task, config, wiki, index, evaluations, judge },
+      { task, config, wiki, index, evaluations, judge, commandPort },
       new AbortController().signal,
     )
     expect(plan.rejected).toBe(true)
@@ -137,12 +186,17 @@ test('progressive generation cannot publish a rejected page or bypass admission'
       input,
       pages,
       {
-        task: { ...task, id: 'snapshot-task-2', evidence: {} },
+        task: {
+          ...task,
+          id: 'snapshot-task-2',
+          evidence: { importCommit: commit },
+        },
         config,
         wiki,
         index,
         evaluations,
         judge,
+        commandPort,
       },
       new AbortController().signal,
     )
@@ -166,7 +220,7 @@ test('progressive generation cannot publish a rejected page or bypass admission'
     records.close()
     await rm(root, { recursive: true, force: true })
   }
-})
+}, 30000)
 
 test.each(['admitted', 'rejected', 'foreign-projection'] as const)(
   'a resolved progressive conflict resumes the complete generation (%s)',
@@ -177,14 +231,31 @@ test.each(['admitted', 'rejected', 'foreign-projection'] as const)(
     const config = ConfigSchema.parse({
       ...example,
       wikiRoot: join(root, 'knowledge'),
+      repositories: [{ ...example.repositories[0], localPath: root }],
     })
     const evaluations = new EvaluationStore(records, config.evaluation)
+    const commandPort = gitPort()
     const wiki = new Wiki(
       config.wikiRoot,
       records,
       { maxBytes: 100000, pageSize: 10, exclusive: true },
       undefined,
-      new EvaluationAdmission(evaluations, () => config.evaluation),
+      new EvaluationAdmission(
+        evaluations,
+        () => config.evaluation,
+        (input) =>
+          createTaskEvidenceTools(input, {
+            task: {
+              id: input.candidate.taskId,
+              target: config.repositories[0]!,
+            },
+            config,
+            wiki,
+            index,
+            store: evaluations,
+            commandPort,
+          }),
+      ),
     )
     const index = new WikiIndex(
       records,
@@ -199,29 +270,22 @@ test.each(['admitted', 'rejected', 'foreign-projection'] as const)(
     )
     const command = (args: string[]) =>
       execFileSync('git', args, { cwd: root, encoding: 'utf8' })
-    const git = new Git(
-      {
-        async run(argv) {
-          const text = command(argv.slice(2))
-          return { code: 0, empty: true, lossy: false, text, stdout: text }
-        },
-      },
-      root,
-      config.repositories[0]!.checks,
-    )
+    const git = new Git(commandPort, root, config.repositories[0]!.checks)
     const signal = new AbortController().signal
     const moduleId = 'projects/repo-123456/components/storage'
     let rejectSelected = false
-    const judge = {
-      identity: makeEvaluationFixture().judge,
-      async assess(
-        evidence: import('../src/evaluation/types.ts').EvaluationInput,
-      ) {
+    const judge = createActiveJudge(
+      makeEvaluationFixture().judge,
+      (evidence: import('../src/evaluation/types.ts').EvaluationInput) => {
         const value = makeEvaluationFixture().assessment
         for (const dimension of Object.values(value.dimensions))
-          dimension.evidenceIds = []
+          dimension.evidenceIds = evidence.sources.map(
+            (source) => source.ref.id,
+          )
         value.toolCalls = []
-        value.change.evidenceIds = []
+        value.change.evidenceIds = evidence.sources.map(
+          (source) => source.ref.id,
+        )
         if (
           rejectSelected &&
           evidence.candidate.body.includes('Selected merged module')
@@ -230,11 +294,11 @@ test.each(['admitted', 'rejected', 'foreign-projection'] as const)(
             status: 'scored' as const,
             score: 89,
             reason: 'Unsupported selected body',
-            evidenceIds: [],
+            evidenceIds: evidence.sources.map((source) => source.ref.id),
           }
         return value
       },
-    }
+    )
     function task(id: string) {
       return Task.parse({
         id,
@@ -255,14 +319,17 @@ test.each(['admitted', 'rejected', 'foreign-projection'] as const)(
         nextAt: 0,
       })
     }
-    const deps = (current: Task) => ({
-      task: current,
-      config,
-      wiki,
-      index,
-      evaluations,
-      judge,
-    })
+    const deps = (current: Task) => {
+      return {
+        task: current,
+        config,
+        wiki,
+        index,
+        evaluations,
+        judge,
+        commandPort,
+      }
+    }
     try {
       command(['init', '--quiet'])
       command(['config', 'core.autocrlf', 'false'])
@@ -366,13 +433,15 @@ test.each(['admitted', 'rejected', 'foreign-projection'] as const)(
           throw Error('Use fixed original input')
         },
       }).resumeEvaluatedResolution(resumed, signal)
-      if (outcome === 'foreign-projection')
+      if (outcome === 'foreign-projection') {
         records.put('wiki-builds', '123456', {
           snapshotId: 'f'.repeat(64),
           sourceCommit: secondCommit,
           phase: 'stage',
           ownerTaskId: 'another-task',
         })
+        records.put('wiki-projection', '123456', true)
+      }
       if (admitted) {
         const write = wiki.writeEvaluated.bind(wiki)
         wiki.writeEvaluated = async (candidate, token, writeSignal) => {
@@ -392,6 +461,8 @@ test.each(['admitted', 'rejected', 'foreign-projection'] as const)(
             deps(resumed),
           ),
         ).rejects.toThrow('Interrupted final projection')
+        const reportsBeforeRecovery = records.count('evaluation-reports:123456')
+        config.evaluation.thresholds.resultQuality = 99
         expect(
           new WikiSnapshots(wiki, config.wikiDisclosure).active('123456')
             ?.snapshotId,
@@ -420,6 +491,9 @@ test.each(['admitted', 'rejected', 'foreign-projection'] as const)(
           records.put = put
         }
         delete resumed.evidence.knowledgeSummary
+        expect(records.count('evaluation-reports:123456')).toBe(
+          reportsBeforeRecovery,
+        )
       }
       const final = await compileRepositoryWiki(
         git,

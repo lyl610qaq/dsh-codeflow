@@ -14,6 +14,8 @@ import { Wiki } from '../src/wiki/provider.ts'
 import { EvaluationStore } from '../src/evaluation/store.ts'
 import { makeEvaluationFixture } from './helpers/evaluation.ts'
 import { Candidate } from '../src/evaluation/types.ts'
+import type { EvaluationInput } from '../src/evaluation/types.ts'
+import type { Config } from '../src/config.ts'
 import {
   queueEvaluatedResolution,
   createConflictEvaluator,
@@ -26,6 +28,61 @@ import { digest } from '../src/ids.ts'
 import { EvaluationService } from '../src/evaluation/service.ts'
 import { stableDigest } from '../src/evaluation/rules.ts'
 import { Task } from '../src/store.ts'
+import { archive, projectRules } from '../src/wiki/project.ts'
+import {
+  createEvidenceHandles,
+  createTaskEvidenceTools,
+} from '../src/evaluation/evidence-tools.ts'
+import {
+  createActiveJudge,
+  assessWithEvidence,
+} from './helpers/active-evaluation.ts'
+
+function workflowTools(
+  input: EvaluationInput,
+  config: Config,
+  wiki: Wiki,
+  store: EvaluationStore,
+) {
+  const index = new WikiIndex(
+    store.records,
+    wiki,
+    {
+      model: 'fixture',
+      async embed() {
+        return [1]
+      },
+    },
+    {
+      maxRows: 5,
+      maxBytes: store.records.maxRecordBytes,
+      dimensions: 1,
+      topK: 1,
+    },
+  )
+  return createTaskEvidenceTools(input, {
+    config,
+    wiki,
+    index,
+    store,
+    task: {
+      id: input.candidate.taskId,
+      target: config.repositories.find(
+        (repo) => repo.repoId === input.candidate.repoId,
+      )!,
+    },
+  })
+}
+
+async function bindInput(input: EvaluationInput, config: Config) {
+  const rules = await projectRules(
+    config.wikiRoot,
+    input.candidate.repoId,
+    config.evaluation.inputBytes,
+  )
+  input.rules = { body: rules, digest: digest(rules) }
+  input.evidenceHandles = createEvidenceHandles(input, config)
+}
 
 async function withExternalSelection(
   run: (value: {
@@ -57,9 +114,14 @@ async function withExternalSelection(
     records,
     { maxBytes: 16384, pageSize: 5, exclusive: false },
     undefined,
-    new EvaluationAdmission(evaluations, () => config.evaluation),
+    new EvaluationAdmission(
+      evaluations,
+      () => config.evaluation,
+      (input) => workflowTools(input, config, wiki, evaluations),
+    ),
   )
   try {
+    await archive(root, '44', 'source-1.md', f.input.sources[0]!.body)
     await wiki.write(id, 'A', 'Original')
     const current = (await wiki.read(id))!
     const candidate = Candidate.parse({
@@ -89,15 +151,16 @@ async function withExternalSelection(
       evidenceRecords: [],
     }
     evaluations.saveCandidate(candidate)
-    const report = await new EvaluationService(evaluations, config.evaluation, {
-      identity: f.judge,
-      async assess() {
-        return assessment
-      },
-    }).evaluate(input, new AbortController().signal)
+    await bindInput(input, config)
+    const report = await new EvaluationService(
+      evaluations,
+      config.evaluation,
+      createActiveJudge(f.judge, assessment),
+      (input) => workflowTools(input, config, wiki, evaluations),
+    ).evaluate(input, new AbortController().signal)
     const conflict = await wiki.writeEvaluated(
       candidate,
-      wiki.admission!.authorize(candidate, report.reportId),
+      await wiki.admission!.authorize(candidate, report.reportId),
       new AbortController().signal,
     )
     if (conflict.kind !== 'conflict') throw Error('Expected automatic conflict')
@@ -146,9 +209,21 @@ async function withExternalSelection(
       },
       judge: {
         identity: f.judge,
-        async assess() {
-          await onAssessment?.(assessment)
-          return assessment
+        async assess(input, runtime, signal) {
+          const value = structuredClone(assessment)
+          for (const dimension of Object.values(value.dimensions))
+            dimension.evidenceIds = input.sources.map((source) => source.ref.id)
+          value.change.evidenceIds = input.sources.map(
+            (source) => source.ref.id,
+          )
+          const checked = await assessWithEvidence(
+            input,
+            runtime,
+            signal,
+            value,
+          )
+          await onAssessment?.(checked)
+          return checked
         },
       },
     })
@@ -214,7 +289,7 @@ test('quality rejection also excludes an unapproved external edit made while the
         status: 'scored',
         score: 89,
         reason: 'Low quality selected body',
-        evidenceIds: [],
+        evidenceIds: assessment.dimensions.resultQuality.evidenceIds,
       }
       await changeFile()
     },
@@ -472,15 +547,25 @@ test('an evaluated automatic conflict registers its external hold before the fil
   const root = await mkdtemp(join(tmpdir(), 'lylflow-automatic-hold-'))
   const records = new SqliteStore(':memory:')
   const fixture = makeEvaluationFixture()
+  const config = ConfigSchema.parse({
+    ...example,
+    wikiRoot: root,
+    repositories: [{ ...example.repositories[0], repoId: '44' }],
+  })
   const evaluations = new EvaluationStore(records, fixture.policy)
   const wiki = new Wiki(
     root,
     records,
     { maxBytes: 4096, pageSize: 5, exclusive: false },
     undefined,
-    new EvaluationAdmission(evaluations, () => fixture.policy),
+    new EvaluationAdmission(
+      evaluations,
+      () => fixture.policy,
+      (input) => workflowTools(input, config, wiki, evaluations),
+    ),
   )
   try {
+    await archive(root, '44', 'source-1.md', fixture.input.sources[0]!.body)
     await wiki.write(id, 'A', 'Original body')
     const original = (await wiki.read(id))!
     const candidate = Candidate.parse({
@@ -511,12 +596,13 @@ test('an evaluated automatic conflict registers its external hold before the fil
       evidenceRecords: [],
       evidenceDigest: stableDigest([]),
     }
-    const report = await new EvaluationService(evaluations, fixture.policy, {
-      identity: fixture.judge,
-      async assess() {
-        return assessment
-      },
-    }).evaluate(input, new AbortController().signal)
+    await bindInput(input, config)
+    const report = await new EvaluationService(
+      evaluations,
+      fixture.policy,
+      createActiveJudge(fixture.judge, assessment),
+      (input) => workflowTools(input, config, wiki, evaluations),
+    ).evaluate(input, new AbortController().signal)
     const put = records.put.bind(records)
     records.put = (collection, key, value) => {
       if (collection === 'evaluation-eligibility:44')
@@ -526,7 +612,7 @@ test('an evaluated automatic conflict registers its external hold before the fil
     await expect(
       wiki.writeEvaluated(
         candidate,
-        wiki.admission!.authorize(candidate, report.reportId),
+        await wiki.admission!.authorize(candidate, report.reportId),
         new AbortController().signal,
       ),
     ).rejects.toThrow('Hold storage failed')
@@ -534,7 +620,7 @@ test('an evaluated automatic conflict registers its external hold before the fil
     records.put = put
     const conflict = await wiki.writeEvaluated(
       candidate,
-      wiki.admission!.authorize(candidate, report.reportId),
+      await wiki.admission!.authorize(candidate, report.reportId),
       new AbortController().signal,
     )
     expect(conflict.kind).toBe('conflict')
@@ -574,16 +660,26 @@ test.each([false, true])(
     const root = await mkdtemp(join(tmpdir(), 'lylflow-admission-recovery-'))
     const records = new SqliteStore(':memory:')
     const fixture = makeEvaluationFixture()
+    const config = ConfigSchema.parse({
+      ...example,
+      wikiRoot: root,
+      repositories: [{ ...example.repositories[0], repoId: '44' }],
+    })
     const evaluations = new EvaluationStore(records, fixture.policy)
     const wiki = new Wiki(
       root,
       records,
       { maxBytes: 4096, pageSize: 5, exclusive: true },
       undefined,
-      new EvaluationAdmission(evaluations, () => fixture.policy),
+      new EvaluationAdmission(
+        evaluations,
+        () => fixture.policy,
+        (input) => workflowTools(input, config, wiki, evaluations),
+      ),
     )
     const put = records.put.bind(records)
     try {
+      await archive(root, '44', 'source-1.md', fixture.input.sources[0]!.body)
       await wiki.write(id, 'A', 'Original body')
       const original = (await wiki.read(id))!
       const candidate = Candidate.parse({
@@ -614,12 +710,13 @@ test.each([false, true])(
         evidenceRecords: [],
         evidenceDigest: stableDigest([]),
       }
-      const report = await new EvaluationService(evaluations, fixture.policy, {
-        identity: fixture.judge,
-        async assess() {
-          return assessment
-        },
-      }).evaluate(input, new AbortController().signal)
+      await bindInput(input, config)
+      const report = await new EvaluationService(
+        evaluations,
+        fixture.policy,
+        createActiveJudge(fixture.judge, assessment),
+        (input) => workflowTools(input, config, wiki, evaluations),
+      ).evaluate(input, new AbortController().signal)
       records.put = (collection, key, value) => {
         if (
           collection === 'pages:44' &&
@@ -631,7 +728,7 @@ test.each([false, true])(
       await expect(
         wiki.writeEvaluated(
           candidate,
-          wiki.admission!.authorize(candidate, report.reportId),
+          await wiki.admission!.authorize(candidate, report.reportId),
           new AbortController().signal,
         ),
       ).rejects.toThrow('Crash after file publication')
@@ -692,9 +789,14 @@ test.each([true, false])(
       records,
       { maxBytes: 4096, pageSize: 5, exclusive: false },
       undefined,
-      new EvaluationAdmission(evaluations, () => config.evaluation),
+      new EvaluationAdmission(
+        evaluations,
+        () => config.evaluation,
+        (input) => workflowTools(input, config, wiki, evaluations),
+      ),
     )
     try {
+      await archive(root, '44', 'source-1.md', fixture.input.sources[0]!.body)
       await wiki.write(id, 'A', 'Original body')
       const original = (await wiki.read(id))!
       const conflict = await wiki.writeIfRevision(
@@ -793,17 +895,14 @@ test.each([true, false])(
           throw Error('Resolution must not compile again')
         },
         readSource: async () => fixture.input.sources[0]!.body,
-        judge: {
-          identity: fixture.judge,
-          async assess(input) {
-            assessments++
-            expect(input.candidate.body).toBe('Selected merged body')
-            const assessment = structuredClone(fixture.assessment)
-            assessment.toolCalls = []
-            assessment.dimensions.resultQuality.score = accepted ? 90 : 89
-            return assessment
-          },
-        },
+        judge: createActiveJudge(fixture.judge, (input) => {
+          assessments++
+          expect(input.candidate.body).toBe('Selected merged body')
+          const assessment = structuredClone(fixture.assessment)
+          assessment.toolCalls = []
+          assessment.dimensions.resultQuality.score = accepted ? 90 : 89
+          return assessment
+        }),
       })
       const resumed = records.task(task.id)!
       const result = await evaluator.resumeEvaluatedResolution(

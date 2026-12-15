@@ -33,12 +33,23 @@ export function makeEvaluationFixture() {
     expectedDigest: digest('# Storage\n'),
     expectedGeneration: 1,
   })
+  const check = {
+    claimId: 'core-source',
+    text: 'Writes persist before acknowledgement',
+    dimensions: ['resultQuality', 'sourceCredibility', 'completeness'] as const,
+    required: true,
+    status: 'supported' as const,
+    supportingIds: [source.id],
+    refutingIds: [],
+    reason: 'Complete source read supports the claim',
+  }
   const snapshot = buildRetrievalSnapshot({
     repoId: candidate.repoId,
     query: 'storage persistence',
     model: 'fixture',
     topK: 1,
     baselineSha: 'baseline-1',
+    corpusSnapshotDigest: 'fixture-corpus',
     purpose: 'requirement',
     ranked: [
       {
@@ -92,6 +103,7 @@ export function makeEvaluationFixture() {
           repoId: candidate.repoId,
           queryDigest: snapshot.queryDigest,
           snapshotDigest: snapshot.snapshotDigest,
+          corpusSnapshotDigest: snapshot.corpusSnapshotDigest,
           referenceVersion: 'fixture-1',
           baselineSha: snapshot.baselineSha,
           expectedPageIds: [candidate.pageId],
@@ -121,6 +133,26 @@ export function makeEvaluationFixture() {
     retrievalIds: ['retrieval-1'],
     evidenceDigest: stableDigest(evidenceRecords),
     evidenceRecords,
+    requiredChecks: [
+      {
+        ...check,
+        dimensions: [...check.dimensions],
+        status: 'unresolved',
+        supportingIds: [],
+        reason: 'Host requires source verification',
+      },
+    ],
+    evidenceHandles: [
+      {
+        handle: 'source-raw-1',
+        repoId: candidate.repoId,
+        kind: 'read_source',
+        version: source.digest,
+        locator: source.locator,
+        digest: source.digest,
+        complete: true,
+      },
+    ],
     coverage: {
       toolTrace: {
         status: 'complete',
@@ -151,6 +183,26 @@ export function makeEvaluationFixture() {
       coverage: 1,
     },
     retrieval: { precision: 1, recall: 1 },
+    coverage: {
+      requiredChecks: [{ ...check, dimensions: [...check.dimensions] }],
+      comparisonComplete: true,
+      initialEvidenceIds: ['trace-1', 'retrieval-1', candidate.candidateId],
+      evidence: [
+        {
+          evidenceId: source.id,
+          checkId: 'check-source',
+          repoId: candidate.repoId,
+          locator: source.locator,
+          digest: source.digest,
+          kind: 'read_source',
+          version: source.digest,
+          observedAt: '2026-12-04T00:00:00.000Z',
+          status: 'available',
+          excerpt: body,
+          complete: true,
+        },
+      ],
+    },
   })
   function dimension(value: number) {
     return {
@@ -184,6 +236,7 @@ export function makeEvaluationFixture() {
       evidenceIds: [source.id],
     },
     findings: [],
+    checks: [{ ...check, dimensions: [...check.dimensions] }],
   })
   return {
     candidate,

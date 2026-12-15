@@ -64,8 +64,9 @@ test('v3 upgrade keeps original records and a verified immutable backup', async 
     ).toEqual({ body: 'immutable' })
     records.close()
     db = new DatabaseSync(path)
-    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(4)
+    const version = db.prepare('PRAGMA user_version').get()?.user_version
     db.close()
+    expect(version).toBe(5)
     db = new DatabaseSync(path + '.v3-backup.sqlite', { readOnly: true })
     expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(3)
     expect(db.prepare('PRAGMA quick_check').get()?.quick_check).toBe('ok')
@@ -148,12 +149,51 @@ test('rejection atomically removes only its task candidate and input, preserving
     taskId: 'other-task',
   }
   store.saveCandidate(other)
+  const priorInputs = Array.from(
+    { length: 40 },
+    (_, index) => 'prior-run-' + index,
+  )
+  for (const id of priorInputs) store.saveInput(id, f.input)
+  store.writeChunked(
+    'evaluation-inputs:' + f.candidate.repoId,
+    'legacy-unindexed-run',
+    f.input,
+  )
+  store.saveInput('other-run', { ...f.input, candidate: other })
+  const foreignInput = {
+    ...f.input,
+    candidate: { ...f.candidate, repoId: '999' },
+  }
+  store.saveInput('foreign-run', foreignInput)
+  const artifact = {
+    body: f.input.sources[0]!.body,
+    originLocator: 'feedback:original',
+  }
+  store.writeChunked(
+    'evaluation-source-artifacts:' + f.candidate.repoId,
+    f.candidate.sourceRefs[0]!.digest,
+    artifact,
+  )
   records.put('raw', 'source', { body: 'immutable' })
   store.rejectCandidate(report)
   expect(
     store.candidate(f.candidate.repoId, f.candidate.candidateId),
   ).toBeUndefined()
   expect(store.input(f.candidate.repoId, report.reportId)).toBeUndefined()
+  for (const id of priorInputs)
+    expect(store.input(f.candidate.repoId, id)).toBeUndefined()
+  expect(
+    store.input(f.candidate.repoId, 'legacy-unindexed-run'),
+  ).toBeUndefined()
+  expect(store.input(other.repoId, 'other-run')?.candidate).toEqual(other)
+  expect(store.input('999', 'foreign-run')).toEqual(foreignInput)
+  expect(
+    store.readChunked(
+      'evaluation-source-artifacts:' + f.candidate.repoId,
+      f.candidate.sourceRefs[0]!.digest,
+      z.object({ body: z.string(), originLocator: z.string() }),
+    ),
+  ).toEqual(artifact)
   expect(
     store.readChunked(
       'evaluation-frozen-inputs:' + f.candidate.repoId,

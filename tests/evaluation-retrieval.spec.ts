@@ -1,6 +1,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createHash } from 'node:crypto'
 import { expect, test } from 'vitest'
 import {
   buildRetrievalSnapshot,
@@ -11,7 +12,7 @@ import {
   recordRetrieval,
   readRetrieval,
   RetrievalSnapshot,
-  type RetrievalReference,
+  RetrievalReference,
 } from '../src/evaluation/retrieval.ts'
 import { SqliteStore } from '../src/sqlite-store.ts'
 import { EvaluationStore } from '../src/evaluation/store.ts'
@@ -26,6 +27,7 @@ function snapshot(keys = ['a', 'a', 'b']) {
     topK: 3,
     baselineSha: 'commit-a',
     purpose: 'requirement',
+    corpusSnapshotDigest: 'corpus-v1',
     ranked: keys.map((key) => ({
       pageId: id(key),
       digest: key,
@@ -49,7 +51,7 @@ function reference(value = snapshot()): RetrievalReference {
   return {
     repoId: '44',
     queryDigest: value.queryDigest,
-    snapshotDigest: value.snapshotDigest,
+    corpusSnapshotDigest: value.corpusSnapshotDigest!,
     baselineSha: 'commit-a',
     referenceVersion: 'gold-1',
     expectedPageIds: [id('a'), id('c')],
@@ -75,13 +77,88 @@ test('absent, incomplete, empty or differently versioned references yield no rat
     { ...reference(), expectedPageIds: [] },
     { ...reference(), baselineSha: 'commit-b' },
     { ...reference(), queryDigest: 'other' },
-    { ...reference(), snapshotDigest: 'other' },
+    { ...reference(), corpusSnapshotDigest: 'other' },
     { ...reference(), repoId: '45' },
   ]) {
     const result = measureRetrieval(value, ref)
     expect(result.precision).toBeNull()
     expect(result.recall).toBeNull()
     expect(result.reason.length).toBeGreaterThan(0)
+  }
+})
+test('changing returned pages keeps the reference applicable and reduces recall', () => {
+  const complete = snapshot(['a', 'c'])
+  const partial = snapshot(['a'])
+  const ref = reference(complete)
+  expect(measureRetrieval(complete, ref).recall).toBe(1)
+  expect(measureRetrieval(partial, ref).recall).toBe(0.5)
+  expect(partial.retrievalResultDigest).not.toBe(complete.retrievalResultDigest)
+})
+test('legacy result identities remain readable but cannot validate corpus references', () => {
+  const original = snapshot()
+  const legacyReference = {
+    ...reference(original),
+    corpusSnapshotDigest: undefined,
+    snapshotDigest: original.snapshotDigest,
+  }
+  expect(measureRetrieval(original, legacyReference).recall).toBeNull()
+  expect(RetrievalReference.parse(legacyReference)).toEqual({
+    ...legacyReference,
+  })
+  const {
+    id: captureId,
+    queryDigest,
+    snapshotDigest: _snapshotDigest,
+    retrievalResultDigest: _resultDigest,
+    corpusSnapshotDigest: _corpusDigest,
+    ...content
+  } = original
+  const legacy = {
+    ...content,
+    id: captureId,
+    queryDigest,
+    snapshotDigest: createHash('sha256')
+      .update(JSON.stringify(content))
+      .digest('hex'),
+  }
+  expect(RetrievalSnapshot.parse(legacy)).toEqual(legacy)
+  expect(
+    measureRetrieval(RetrievalSnapshot.parse(legacy), reference(original))
+      .recall,
+  ).toBeNull()
+  expect(
+    RetrievalReference.safeParse({
+      ...reference(),
+      corpusSnapshotDigest: undefined,
+      snapshotDigest: undefined,
+    }).success,
+  ).toBe(false)
+})
+test('investigation searches cannot change the historical retrieval ledger or metrics', () => {
+  const records = new SqliteStore(':memory:')
+  try {
+    const store = new EvaluationStore(records, EvaluationPolicy.parse({}))
+    const scope = {
+      repoId: '44',
+      taskId: 'task',
+      attemptId: 'attempt',
+      phase: 'planning' as const,
+    }
+    const original = snapshot(['a'])
+    recordRetrieval(store, scope, original)
+    const investigation = buildRetrievalSnapshot({
+      ...snapshot(['a', 'c']),
+      purpose: 'investigation',
+    })
+    expect(() => recordRetrieval(store, scope, investigation)).toThrow(
+      /investigation/i,
+    )
+    expect(measureRetrieval(investigation, reference()).recall).toBeNull()
+    expect(
+      listRetrievals(store, '44', 'task').map((row) => row.snapshot),
+    ).toEqual([original])
+  } finally {
+    records.close()
   }
 })
 test('snapshot identity is stable across capture IDs and changes with actual fragments', () => {
@@ -137,15 +214,9 @@ test('chunked captures reopen unchanged, are idempotent and stay scoped to proje
     records.close()
     records = new SqliteStore(path, 1024)
     store = new EvaluationStore(records, policy)
-    expect(readRetrieval(store, '44', 'task-a', id)?.snapshot).toEqual(
-      captured,
-    )
+    expect(readRetrieval(store, '44', 'task-a', id)?.snapshot).toEqual(captured)
     expect(() =>
-      recordRetrieval(
-        store,
-        { ...scope, phase: 'implementing' },
-        captured,
-      ),
+      recordRetrieval(store, { ...scope, phase: 'implementing' }, captured),
     ).toThrow(/different evidence/i)
     recordRetrieval(
       store,
@@ -222,33 +293,18 @@ test('references are byte and entry bounded and reject foreign project page IDs'
       ]),
     )
     await expect(
-      loadRetrievalReferences(
-        file,
-        '44',
-        policy,
-        AbortSignal.timeout(1000),
-      ),
+      loadRetrievalReferences(file, '44', policy, AbortSignal.timeout(1000)),
     ).rejects.toThrow(/project/i)
     await writeFile(
       file,
       JSON.stringify([reference(), reference(), reference()]),
     )
     await expect(
-      loadRetrievalReferences(
-        file,
-        '44',
-        policy,
-        AbortSignal.timeout(1000),
-      ),
+      loadRetrievalReferences(file, '44', policy, AbortSignal.timeout(1000)),
     ).rejects.toThrow(/entries|reference/i)
     await writeFile(file, '汉'.repeat(1400))
     await expect(
-      loadRetrievalReferences(
-        file,
-        '44',
-        policy,
-        AbortSignal.timeout(1000),
-      ),
+      loadRetrievalReferences(file, '44', policy, AbortSignal.timeout(1000)),
     ).rejects.toThrow(/byte|limit/i)
   } finally {
     await rm(root, { recursive: true, force: true })

@@ -4,12 +4,13 @@ import type { Wiki } from '../wiki/provider.ts'
 import { decodeWikiDocument } from '../wiki/provider.ts'
 import { Task } from '../store.ts'
 import type { EvaluationStore } from './store.ts'
-import { Candidate, EvaluationInput } from './types.ts'
+import { Candidate } from './types.ts'
 import { AdmissionToken } from './admission.ts'
 import { LylflowError } from '../error.ts'
 import { digest } from '../ids.ts'
 import { stableDigest } from './rules.ts'
 import { EvaluationService } from './service.ts'
+import { createTaskEvidenceTools } from './evidence-tools.ts'
 import { buildEvaluationInput } from './input.ts'
 import { PageEligibility, releasePageHold } from './eligibility.ts'
 import { KnowledgeResult } from '../wiki/compile.ts'
@@ -456,62 +457,89 @@ export function createConflictEvaluator(
           if (!report) {
             try {
               evaluations.saveCandidate(candidate)
-              let input = evaluations.readChunked(
+              const conflict = evaluations.records.get(
+                'conflicts:' + resolution.repoId,
+                resolution.candidateId,
+                Conflict,
+              )
+              const priorInput = conflict?.evaluated
+                ? evaluations.input(
+                    resolution.repoId,
+                    conflict.evaluated.reportId,
+                  )
+                : undefined
+              const input = await buildEvaluationInput(
+                candidate,
+                {
+                  task: priorInput?.baselineSha
+                    ? {
+                        ...task,
+                        evidence: {
+                          ...task.evidence,
+                          importCommit: priorInput.baselineSha,
+                        },
+                      }
+                    : task,
+                  wiki,
+                  index,
+                  store: evaluations,
+                  config,
+                  async readSource(ref, readSignal) {
+                    const source = priorInput?.sources.find(
+                      (source) =>
+                        stableDigest(source.ref) === stableDigest(ref),
+                    )
+                    if (source) {
+                      if (digest(source.body) !== ref.digest)
+                        throw new LylflowError(
+                          'EVALUATION_SOURCE',
+                          'Original conflict source digest changed',
+                        )
+                      return source.body
+                    }
+                    return deps.readSource(ref, readSignal)
+                  },
+                },
+                signal,
+              )
+              evaluations.writeChunked(
                 'evaluation-resolution-inputs:' + resolution.repoId,
                 candidate.candidateId,
-                EvaluationInput,
+                input,
               )
-              if (!input) {
-                const conflict = evaluations.records.get(
-                  'conflicts:' + resolution.repoId,
-                  resolution.candidateId,
-                  Conflict,
-                )
-                const priorInput = conflict?.evaluated
-                  ? evaluations.input(
-                      resolution.repoId,
-                      conflict.evaluated.reportId,
-                    )
-                  : undefined
-                input = await buildEvaluationInput(
-                  candidate,
-                  {
+              report = await new EvaluationService(
+                evaluations,
+                config.evaluation,
+                judge,
+                (input) =>
+                  createTaskEvidenceTools(input, {
                     task,
                     wiki,
                     index,
                     store: evaluations,
                     config,
-                    async readSource(ref, readSignal) {
-                      const source = priorInput?.sources.find(
-                        (source) =>
-                          stableDigest(source.ref) === stableDigest(ref),
-                      )
-                      if (source) {
-                        if (digest(source.body) !== ref.digest)
-                          throw new LylflowError(
-                            'EVALUATION_SOURCE',
-                            'Original conflict source digest changed',
-                          )
-                        return source.body
-                      }
-                      return deps.readSource(ref, readSignal)
-                    },
-                  },
-                  signal,
-                )
-                evaluations.writeChunked(
-                  'evaluation-resolution-inputs:' + resolution.repoId,
-                  candidate.candidateId,
-                  input,
-                )
-              }
-              report = await new EvaluationService(
-                evaluations,
-                config.evaluation,
-                judge,
+                    commandPort: deps.commandPort,
+                  }),
+                (state) => {
+                  task.evidence.evaluationInvestigation = {
+                    candidateId: candidate.candidateId,
+                    runId: state.runId,
+                    status: state.status,
+                    stopReason: state.stopReason,
+                    usage: state.usage,
+                  }
+                },
               ).evaluate(input, signal)
             } catch (error) {
               signal.throwIfAborted()
+              if (
+                error instanceof LylflowError &&
+                [
+                  'LYLFLOW_EVALUATION_INCONCLUSIVE',
+                  'LYLFLOW_EVALUATION_INPUT_LIMIT',
+                ].includes(error.code)
+              )
+                throw error
               const prior = z
                 .object({ candidateId: z.string(), attempts: z.number() })
                 .safeParse(task.evidence.evaluationRetry).data
@@ -551,7 +579,11 @@ export function createConflictEvaluator(
                 'EVALUATION_ADMISSION',
                 'Conflict evaluation admission is unavailable',
               )
-            const token = wiki.admission.authorize(candidate, report.reportId)
+            const token = await wiki.admission.authorize(
+              candidate,
+              report.reportId,
+              signal,
+            )
             evaluations.writeChunked(collection, operationId, {
               ...resolution,
               reportId: report.reportId,

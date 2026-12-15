@@ -8,6 +8,8 @@ The upstream build script is patched to normalize CRLF source to LF before gener
 
 The existing Wiki page and Distill task views display seven-dimension evaluation summaries, candidate rejection and process warnings. Report details load by project and report identity; switching projects aborts pending reads and hides the previous report. Missing measured Precision/Recall stays blank. Scores, reasons, findings and evidence identifiers render as text. Automatic conflict decisions show their queued state, then poll at the Host-configured interval and refresh after completion. Chinese and English copy belongs to the dependency's registered dictionaries.
 
+Task rows also show the current investigation separately from a quality decision. Evidence shortages and service failures retain distinct labels. The existing report and task expansions display claims, supporting and refuting evidence, paged check executions, credential-redacted observations, cumulative usage and stop reasons; missing token counts display as unknown. Investigation requests bind project and run identity, including pagination and late failures after a project switch. Excerpts render as plain text, and file-content continuation handles are omitted from the public response.
+
 The Git whitespace exception applies only to patch files: unified-diff context represents an empty source line as one space. Ordinary source retains the default whitespace checks.
 
 Queue rows honor the Host retryability flag; legacy hosts retain the upstream action fallback. The Host supplies project-wide counts independently of the current task page.

@@ -74,7 +74,7 @@ test('background Wiki compilation inherits the deployment model without an agent
         )
       ).kind,
     ).toBe('advance')
-    expect(requests).toHaveLength(2)
+    expect(requests).toHaveLength(4)
     expect(
       requests.every(
         (request: { model: string }) => request.model === 'fixture',

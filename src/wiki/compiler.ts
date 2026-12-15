@@ -15,6 +15,9 @@ import { digest } from '../ids.ts'
 import { LylflowError } from '../error.ts'
 import { WikiSnapshot } from './snapshots.ts'
 import { z } from 'zod'
+import { AdmissionToken } from '../evaluation/admission.ts'
+import type { SnapshotAdmissions } from '../evaluation/snapshot.ts'
+import { candidateDigest } from '../evaluation/rules.ts'
 const PublicationPlan = z.object({
   snapshotId: z.string(),
   items: z.array(
@@ -23,6 +26,7 @@ const PublicationPlan = z.object({
       candidateId: z.string(),
       reportId: z.string(),
       expectedGeneration: z.number().nullable(),
+      token: AdmissionToken.optional(),
     }),
   ),
 })
@@ -203,9 +207,60 @@ export async function compileRepositoryWiki(
       'EVALUATION_ADMISSION',
       'Progressive Wiki compiler requires independent evaluation',
     )
-  const plan = evaluation
-    ? await prepareSnapshotEvaluation(input, pages, evaluation, signal)
-    : undefined
+  const savedPublication = evaluation?.evaluations.readChunked(
+    'evaluation-snapshot-plans:' + repoId,
+    evaluation.task.id,
+    PublicationPlan,
+  )
+  let resumedAdmissions: SnapshotAdmissions | undefined
+  if (
+    evaluation &&
+    savedPublication?.snapshotId === snapshotId &&
+    wiki.admission?.batchBegun(repoId, snapshotId, evaluation.task.id)
+  ) {
+    resumedAdmissions = new Map()
+    for (const item of savedPublication.items) {
+      const candidate = evaluation.evaluations.candidate(
+        repoId,
+        item.candidateId,
+      )
+      const page = pages.find((page) => page.pageId === item.pageId)
+      const token = item.token
+      if (
+        !candidate ||
+        !page ||
+        !token ||
+        resumedAdmissions.has(page.pageId) ||
+        token.repoId !== repoId ||
+        token.taskId !== evaluation.task.id ||
+        candidate.taskId !== evaluation.task.id ||
+        candidate.pageId !== page.pageId ||
+        candidate.title !== page.title ||
+        candidate.body !==
+          `Snapshot ${snapshotId}; source ${input.commit}.\n\n${page.body}` ||
+        token.candidateId !== candidate.candidateId ||
+        token.reportId !== item.reportId ||
+        candidateDigest(candidate) !== token.candidateDigest ||
+        candidate.expectedGeneration !== item.expectedGeneration
+      )
+        throw new LylflowError(
+          'EVALUATION_ADMISSION',
+          'Saved publication plan differs from its immutable candidates and tokens',
+        )
+      wiki.admission.assertReport(token)
+      resumedAdmissions.set(page.pageId, { candidate, token })
+    }
+    if (resumedAdmissions.size !== pages.length)
+      throw new LylflowError(
+        'EVALUATION_ADMISSION',
+        'Saved publication plan does not cover every generation page',
+      )
+  }
+  const plan = resumedAdmissions
+    ? { snapshotId, admissions: resumedAdmissions, rejected: false }
+    : evaluation
+      ? await prepareSnapshotEvaluation(input, pages, evaluation, signal)
+      : undefined
   if (plan?.rejected) {
     await abandon()
     if (active) return active
@@ -227,6 +282,7 @@ export async function compileRepositoryWiki(
           candidateId: authorization.candidate.candidateId,
           reportId: authorization.token.reportId,
           expectedGeneration: authorization.candidate.expectedGeneration,
+          token: authorization.token,
         })),
       })
     : undefined

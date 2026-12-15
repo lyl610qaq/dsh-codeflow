@@ -9,6 +9,7 @@ import {
   computeLineDifference,
   evaluationFingerprint,
   stableDigest,
+  reportFingerprint,
 } from './rules.ts'
 import {
   EvaluationInput,
@@ -20,6 +21,9 @@ import type { JudgeAssessment } from './types.ts'
 import type { EvaluationStore } from './store.ts'
 import { validateJudgeAssessment } from './judge.ts'
 import type { JudgePort } from './judge.ts'
+import { InvestigationController } from './investigation.ts'
+import type { EvidenceTools } from './evidence-tools.ts'
+import type { InvestigationState } from './types.ts'
 import { ToolTraceCallSchema } from './trace.ts'
 import {
   RetrievalSnapshot,
@@ -38,6 +42,7 @@ function hasCandidateContent(input: EvaluationInput): boolean {
     const footer = '\n\nSource ' + ref.locator
     if (body.endsWith(footer)) body = body.slice(0, -footer.length).trimEnd()
   }
+  body = body.replace(/(?:^|\n\n)Source [^\n]+$/, '').trimEnd()
   const snapshot =
     /^Snapshot [a-f0-9]{64}; source ([a-f0-9]{40,64})\.(?:\n\n|$)/.exec(body)
   if (
@@ -185,6 +190,10 @@ export class EvaluationService {
     readonly store: EvaluationStore,
     readonly policy: EvaluationPolicy,
     readonly judge: JudgePort,
+    readonly evidenceTools: (
+      input: EvaluationInput,
+    ) => Pick<EvidenceTools, 'execute' | 'validateInvestigationEvidence'>,
+    readonly onState?: (state: InvestigationState) => void,
   ) {}
 
   /** Assess one immutable snapshot without internal infrastructure retries.
@@ -214,8 +223,25 @@ export class EvaluationService {
       this.policy,
       this.judge.identity,
     )
-    const existing = this.store.report(input.candidate.repoId, fingerprint)
-    if (existing) return existing
+    const link = this.store.records.get(
+      'evaluation-request-reports:' + input.candidate.repoId,
+      fingerprint,
+      z.object({ reportId: z.string() }),
+    )
+    const existing = link
+      ? this.store.report(input.candidate.repoId, link.reportId)
+      : undefined
+    if (
+      existing?.schemaVersion === 2 &&
+      (
+        await this.evidenceTools(parsed.data).validateInvestigationEvidence(
+          input.candidate.repoId,
+          existing.runId,
+          signal,
+        )
+      ).valid
+    )
+      return existing
     const pending = this.inflight.get(fingerprint)
     if (pending) return pending
     const operation = this.assess(parsed.data, fingerprint, signal)
@@ -232,15 +258,15 @@ export class EvaluationService {
     fingerprint: string,
     signal: AbortSignal,
   ): Promise<EvaluationReport> {
-    const reportId = ReportId.parse(fingerprint)
-    this.store.transaction(() => {
-      this.store.saveInput(reportId, input)
-      this.store.records.put(
-        'evaluation-identities:' + input.candidate.repoId,
-        reportId,
-        this.judge.identity,
-      )
-    })
+    const tools = this.evidenceTools(input)
+    const controller = new InvestigationController(
+      this.store,
+      this.policy,
+      tools,
+    )
+    const investigation = controller.open(input, this.judge.identity)
+    const notify = () => this.onState?.(controller.state(investigation.runId))
+    notify()
     const timeout = new AbortController()
     const combined = AbortSignal.any([signal, timeout.signal])
     const timer = setTimeout(
@@ -251,15 +277,91 @@ export class EvaluationService {
             'Judge exceeded the configured timeout',
           ),
         ),
-      this.policy.timeoutMs,
+      Math.max(1, this.policy.timeoutMs - investigation.usage.elapsedMs),
     )
     try {
       const assessment = validateJudgeAssessment(
-        await this.judge.assess(input, combined),
+        await this.judge.assess(
+          { ...input, runId: investigation.runId },
+          {
+            runId: investigation.runId,
+            plan: (claims) => {
+              controller.plan(investigation.runId, claims)
+              notify()
+            },
+            executeRound: async (requests, executionSignal) => {
+              try {
+                const observations = await controller.executeRound(
+                  investigation.runId,
+                  requests,
+                  AbortSignal.any([combined, executionSignal]),
+                )
+                if (
+                  Buffer.byteLength(JSON.stringify(input)) +
+                    controller.state(investigation.runId).usage.evidenceBytes >
+                  this.policy.inputBytes
+                )
+                  throw new LylflowError(
+                    'EVALUATION_INPUT_LIMIT',
+                    'Active evidence exceeds the model context byte budget',
+                  )
+                return observations
+              } finally {
+                notify()
+              }
+            },
+            observations: () => controller.observations(investigation.runId),
+            recordUsage: (inputTokens, outputTokens) => {
+              controller.recordUsage(
+                investigation.runId,
+                inputTokens,
+                outputTokens,
+              )
+              notify()
+            },
+          },
+          combined,
+        ),
         input,
+        controller.observations(investigation.runId),
       )
       combined.throwIfAborted()
+      const state = controller.finish(investigation.runId, assessment)
+      notify()
       const facts = computeRuleFacts(input, assessment)
+      const observations = controller.observations(state.runId)
+      const comparisonScopes = observations
+        .filter(
+          (item) =>
+            item.kind === 'search_wiki' &&
+            item.status === 'available' &&
+            item.complete &&
+            item.comparisonScope?.complete,
+        )
+        .map((item) => item.comparisonScope!)
+      facts.comparisonCount = Math.max(
+        facts.comparisonCount,
+        new Set(comparisonScopes.flatMap((scope) => scope.pageIds)).size,
+      )
+      facts.coverage = {
+        requiredChecks: state.checks,
+        evidence: observations.map((observation) => ({
+          ...observation,
+          excerpt: '',
+          contentRef: undefined,
+        })),
+        initialEvidenceIds: [
+          input.candidate.candidateId,
+          ...input.sources.map((source) => source.ref.id),
+          ...input.related.map((page) => page.pageId),
+          ...(input.previous ? [input.previous.pageId] : []),
+          ...input.toolTraceIds,
+          ...input.retrievalIds,
+        ],
+        comparisonComplete: comparisonScopes.some(
+          (scope) => scope.emptyProject || scope.pageIds.length > 0,
+        ),
+      }
       assessment.dimensions.contentDifference = {
         status: 'scored',
         score: facts.difference.ratio,
@@ -318,8 +420,10 @@ export class EvaluationService {
       if (decision.kind === 'accepted' && decision.annotations.length)
         decision.kind = 'accepted_with_annotations'
       const report = EvaluationReport.parse({
-        schemaVersion: 1,
-        reportId,
+        schemaVersion: 2,
+        reportId: ReportId.parse(
+          reportFingerprint(fingerprint, state.investigationDigest!),
+        ),
         candidateId: input.candidate.candidateId,
         repoId: input.candidate.repoId,
         taskId: input.candidate.taskId,
@@ -328,6 +432,15 @@ export class EvaluationService {
         inputDigest: stableDigest(input),
         policyDigest: stableDigest(this.policy),
         fingerprint,
+        requestFingerprint: fingerprint,
+        reportFingerprint: reportFingerprint(
+          fingerprint,
+          state.investigationDigest!,
+        ),
+        investigationDigest: state.investigationDigest,
+        runId: state.runId,
+        usage: state.usage,
+        stopReason: state.stopReason,
         candidateDigest: candidateDigest(input.candidate),
         judge: this.judge.identity,
         ruleFacts: facts,
@@ -340,11 +453,44 @@ export class EvaluationService {
           'EVALUATION_REPORT_LIMIT',
           'Final evaluation report exceeds its byte budget',
         )
-      if (report.decision.kind === 'rejected')
-        this.store.rejectCandidate(report)
-      else this.store.saveReport(report)
+      this.store.transaction(() => {
+        this.store.saveInput(report.reportId, input)
+        this.store.records.put(
+          'evaluation-identities:' + input.candidate.repoId,
+          report.reportId,
+          this.judge.identity,
+        )
+        if (report.decision.kind === 'rejected')
+          this.store.rejectCandidate(report)
+        else this.store.saveReport(report)
+        this.store.records.put(
+          'evaluation-request-reports:' + input.candidate.repoId,
+          fingerprint,
+          { reportId: report.reportId },
+        )
+      })
       return report
     } catch (error) {
+      const current = controller.state(investigation.runId)
+      const incomplete =
+        error instanceof LylflowError &&
+        error.code === 'LYLFLOW_EVALUATION_INCONCLUSIVE'
+      const limited =
+        error instanceof LylflowError &&
+        error.code === 'LYLFLOW_EVALUATION_INPUT_LIMIT'
+      const reason = combined.aborted
+        ? signal.aborted
+          ? 'cancelled'
+          : 'infra_error'
+        : incomplete
+          ? current.status === 'sufficient'
+            ? 'evidence_unavailable'
+            : (current.stopReason ?? 'evidence_unavailable')
+          : limited
+            ? 'budget_exhausted'
+            : 'infra_error'
+      controller.fail(investigation.runId, reason)
+      notify()
       if (combined.aborted) throw combined.reason
       if (error instanceof LylflowError) throw error
       throw new LylflowError(

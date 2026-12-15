@@ -18,14 +18,11 @@ async function client(fetcher: typeof fetch) {
     'utf8',
   )
   const module = {
-    exports: {} as Record<
-      string,
-      React.ComponentType<Record<string, unknown>>
-    >,
+    exports: {} as Record<string, React.ComponentType<Record<string, unknown>>>,
   }
   runInNewContext(
     source +
-      '\nt = makeT(key => ZH[key]); module.exports.Summary = EvaluationSummaryView; module.exports.Report = EvaluationReportView; module.exports.Conflicts = ProjectConflicts;',
+      '\nt = makeT(key => ZH[key]); module.exports.Summary = EvaluationSummaryView; module.exports.Report = EvaluationReportView; module.exports.Conflicts = ProjectConflicts; module.exports.Investigation = typeof EvaluationInvestigationView === "function" ? EvaluationInvestigationView : () => null; module.exports.InvestigationSummary = typeof EvaluationInvestigationSummary === "function" ? EvaluationInvestigationSummary : () => null;',
     {
       React,
       require,
@@ -148,6 +145,224 @@ test('seven dimension summaries distinguish annotations, rejection and unavailab
     expect(
       container.querySelectorAll('[data-evaluation-dimension]'),
     ).toHaveLength(0)
+  })
+})
+test('candidate evidence shortages and infrastructure failures are separate from quality rejection', async () => {
+  const { InvestigationSummary } = await client(fetch)
+  await mounted(async (container, root) => {
+    const render = async (status: string) =>
+      act(async () =>
+        root.render(
+          React.createElement(InvestigationSummary!, {
+            kb: 'repo-44',
+            investigation: {
+              runId: 'run',
+              status,
+              stopReason:
+                status === 'failed' ? 'infra_error' : 'budget_exhausted',
+            },
+          }),
+        ),
+      )
+    await render('inconclusive')
+    expect(container.textContent).toContain('证据不足，待补充')
+    expect(container.textContent).not.toContain('知识未收录')
+    await render('failed')
+    expect(container.textContent).toContain('评测服务失败')
+    expect(container.textContent).not.toContain('知识未收录')
+  })
+})
+test('investigation details show claims, checks, paged evidence and unknown tokens as text', async () => {
+  const requests: string[] = []
+  const fetcher: typeof fetch = async (url) => {
+    const request = new URL(String(url), 'http://fixture/')
+    requests.push(request.pathname + request.search)
+    const check = {
+      runId: 'run',
+      request: {
+        checkId: 'check',
+        claimId: 'claim',
+        kind: 'read_repository',
+        reason: 'Inspect implementation',
+      },
+      state: 'finished',
+      evidenceId: 'evidence-a',
+    }
+    if (request.pathname.endsWith('/checks'))
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          kbId: 'repo-44',
+          runId: 'run',
+          items: [check],
+        }),
+      )
+    return new Response(
+      JSON.stringify({
+        ok: true,
+        kbId: 'repo-44',
+        runId: 'run',
+        state: {
+          runId: 'run',
+          status: 'inconclusive',
+          stopReason: 'budget_exhausted',
+          usage: {
+            calls: 2,
+            rounds: 1,
+            elapsedMs: 50,
+            inputTokens: null,
+            outputTokens: null,
+          },
+          checks: [
+            {
+              claimId: 'claim',
+              text: 'Durability claim',
+              status: 'refuted',
+              reason: 'Counterexample',
+              supportingIds: [],
+              refutingIds: ['evidence-a'],
+            },
+          ],
+        },
+        items: [
+          {
+            evidenceId: request.searchParams.has('cursor')
+              ? 'evidence-b'
+              : 'evidence-a',
+            checkId: 'check',
+            repoId: '44',
+            kind: 'read_repository',
+            locator: 'src/storage.ts',
+            version: 'commit',
+            digest: 'hash',
+            status: 'available',
+            complete: true,
+            excerpt: '<script>untrusted</script> [bad](javascript:attack)',
+          },
+        ],
+        nextCursor: request.searchParams.has('cursor')
+          ? undefined
+          : 'next-page',
+      }),
+    )
+  }
+  const { Investigation } = await client(fetcher)
+  await mounted(async (container, root) => {
+    await act(async () =>
+      root.render(
+        React.createElement(Investigation!, { kb: 'repo-44', runId: 'run' }),
+      ),
+    )
+    expect(container.textContent).toContain('证据不足，待补充')
+    expect(container.textContent).toContain('Durability claim')
+    expect(container.textContent).toContain('反证')
+    expect(container.textContent).toContain('Inspect implementation')
+    expect(container.textContent).toContain('未知')
+    expect(container.textContent).toContain('预算已耗尽')
+    expect(container.querySelector('script')).toBeNull()
+    expect(container.querySelector('a[href^="javascript:"]')).toBeNull()
+    const more = [...container.querySelectorAll('button')].find((button) =>
+      button.textContent?.includes('继续加载证据'),
+    )
+    expect(more).toBeTruthy()
+    await act(async () =>
+      more!.dispatchEvent(new MouseEvent('click', { bubbles: true })),
+    )
+    expect(requests.some((url) => url.includes('cursor=next-page'))).toBe(true)
+    expect(container.textContent).toContain('evidence-b')
+  })
+})
+test('a late investigation page failure cannot replace a newly selected project', async () => {
+  let rejectOld!: (reason: Error) => void
+  let oldSignal: AbortSignal | undefined
+  const fetcher: typeof fetch = async (url, init) => {
+    const request = new URL(String(url), 'http://fixture/')
+    if (request.searchParams.has('cursor')) {
+      oldSignal = init!.signal!
+      return new Promise<Response>((_resolve, reject) => {
+        rejectOld = reject
+      })
+    }
+    const kbId = request.searchParams.get('kb')!
+    const runId = request.searchParams.get('runId')!
+    return new Response(
+      JSON.stringify({
+        ok: true,
+        kbId,
+        runId,
+        state: { runId, status: 'checking', checks: [] },
+        items: [],
+        nextCursor: request.pathname.endsWith('/investigation')
+          ? 'next'
+          : undefined,
+      }),
+    )
+  }
+  const { Investigation } = await client(fetcher)
+  await mounted(async (container, root) => {
+    await act(async () =>
+      root.render(
+        React.createElement(Investigation!, { kb: 'repo-44', runId: 'old' }),
+      ),
+    )
+    const more = [...container.querySelectorAll('button')].find((button) =>
+      button.textContent?.includes('继续加载证据'),
+    )!
+    await act(async () =>
+      more.dispatchEvent(new MouseEvent('click', { bubbles: true })),
+    )
+    await act(async () =>
+      root.render(
+        React.createElement(Investigation!, { kb: 'repo-45', runId: 'new' }),
+      ),
+    )
+    expect(oldSignal?.aborted).toBe(true)
+    await act(async () => rejectOld(Error('OLD PROJECT ERROR')))
+    expect(container.textContent).not.toContain('OLD PROJECT ERROR')
+    expect(
+      container.querySelector('[data-evaluation-investigation="new"]'),
+    ).toBeTruthy()
+  })
+})
+test('an expanded investigation refreshes when its queue checkpoint advances', async () => {
+  let status = 'checking'
+  const fetcher: typeof fetch = async (url) => {
+    const request = new URL(String(url), 'http://fixture/')
+    return new Response(
+      JSON.stringify({
+        ok: true,
+        kbId: 'repo-44',
+        runId: 'run',
+        state: { runId: 'run', status, checks: [] },
+        items: [],
+      }),
+    )
+  }
+  const { InvestigationSummary } = await client(fetcher)
+  await mounted(async (container, root) => {
+    const render = () =>
+      act(async () =>
+        root.render(
+          React.createElement(InvestigationSummary!, {
+            kb: 'repo-44',
+            investigation: { runId: 'run', status },
+          }),
+        ),
+      )
+    await render()
+    await act(async () =>
+      container
+        .querySelector('button')!
+        .dispatchEvent(new MouseEvent('click', { bubbles: true })),
+    )
+    expect(
+      container.querySelector('[data-evaluation-investigation]')?.textContent,
+    ).toContain('正在核验证据')
+    status = 'inconclusive'
+    await render()
+    expect(
+      container.querySelector('[data-evaluation-investigation]')?.textContent,
+    ).toContain('证据不足，待补充')
   })
 })
 test('queued conflict decisions show pending state and refresh after the configured polling interval', async () => {
@@ -287,9 +502,7 @@ test('report responses are escaped and cannot replace a different project after 
     await act(async () =>
       pending[1]!.resolve(
         new Response(
-          JSON.stringify(
-            report('45', 'new', '<script>new evidence</script>'),
-          ),
+          JSON.stringify(report('45', 'new', '<script>new evidence</script>')),
         ),
       ),
     )

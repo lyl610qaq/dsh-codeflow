@@ -5,9 +5,16 @@ import {
   EvaluationService,
   computeRuleFacts,
 } from '../src/evaluation/service.ts'
-import { evaluationFingerprint } from '../src/evaluation/rules.ts'
+import { evaluationFingerprint, stableDigest } from '../src/evaluation/rules.ts'
+import type { JudgeRuntime } from '../src/evaluation/judge.ts'
+import type { CheckRequest } from '../src/evaluation/types.ts'
 import { digest } from '../src/ids.ts'
 import { makeEvaluationFixture } from './helpers/evaluation.ts'
+import {
+  createActiveJudge,
+  assessWithEvidence,
+  createActiveEvidenceTools,
+} from './helpers/active-evaluation.ts'
 test('a source footer alone is an empty candidate rather than substantive knowledge', () => {
   const fixture = makeEvaluationFixture()
   fixture.input.candidate.body =
@@ -29,15 +36,22 @@ test('persists a report once for one immutable input and actual model', async ()
   const records = new SqliteStore(':memory:')
   const store = new EvaluationStore(records, f.policy)
   let calls = 0
-  const service = new EvaluationService(store, f.policy, {
-    identity: f.judge,
-    async assess(input) {
-      calls++
-      const id = evaluationFingerprint(input, f.policy, f.judge)
-      expect(store.input(f.candidate.repoId, id)).toEqual(input)
-      return f.assessment
+  const service = new EvaluationService(
+    store,
+    f.policy,
+    {
+      identity: f.judge,
+      async assess(input, runtime, signal) {
+        calls++
+        expect(store.input(f.candidate.repoId, runtime.runId)).toEqual({
+          ...input,
+          runId: undefined,
+        })
+        return assessWithEvidence(input, runtime, signal, f.assessment)
+      },
     },
-  })
+    createActiveEvidenceTools,
+  )
   try {
     const report = await service.evaluate(f.input, new AbortController().signal)
     expect(report.decision.kind).toBe('accepted')
@@ -64,12 +78,12 @@ test('uses host source integrity and removes rejected candidate copies without c
   const records = new SqliteStore(':memory:')
   const store = new EvaluationStore(records, f.policy)
   store.saveCandidate(f.candidate)
-  const service = new EvaluationService(store, f.policy, {
-    identity: f.judge,
-    async assess() {
-      return f.assessment
-    },
-  })
+  const service = new EvaluationService(
+    store,
+    f.policy,
+    createActiveJudge(f.judge, f.assessment),
+    createActiveEvidenceTools,
+  )
   try {
     const report = await service.evaluate(
       {
@@ -85,6 +99,65 @@ test('uses host source integrity and removes rejected candidate copies without c
     ).toBeUndefined()
     expect(store.input(f.candidate.repoId, report.reportId)).toBeUndefined()
     expect(f.input.sources[0]!.body).toBe(f.candidate.body)
+    expect(store.report(f.candidate.repoId, report.reportId)).toEqual(report)
+  } finally {
+    records.close()
+  }
+})
+
+test('quality rejection clears prior failed run inputs while retaining their evidence audit', async () => {
+  const f = makeEvaluationFixture()
+  f.assessment.dimensions.resultQuality = {
+    ...f.assessment.dimensions.resultQuality,
+    status: 'scored',
+    score: 89,
+  }
+  const records = new SqliteStore(':memory:')
+  const store = new EvaluationStore(records, f.policy)
+  const runIds: string[] = []
+  const service = new EvaluationService(
+    store,
+    f.policy,
+    {
+      identity: f.judge,
+      async assess(input, runtime, signal) {
+        runIds.push(runtime.runId)
+        const assessment = await assessWithEvidence(
+          input,
+          runtime,
+          signal,
+          f.assessment,
+        )
+        if (runIds.length === 1)
+          throw new Error('Provider disconnected after evidence reads')
+        return assessment
+      },
+    },
+    createActiveEvidenceTools,
+  )
+  try {
+    store.saveCandidate(f.candidate)
+    await expect(
+      service.evaluate(f.input, new AbortController().signal),
+    ).rejects.toMatchObject({ code: 'LYLFLOW_EVALUATION_INFRA' })
+    expect(store.input(f.candidate.repoId, runIds[0]!)?.candidate.body).toBe(
+      f.candidate.body,
+    )
+    const report = await service.evaluate(f.input, new AbortController().signal)
+    expect(report.decision.kind).toBe('rejected')
+    expect(runIds).toHaveLength(2)
+    for (const runId of runIds) {
+      expect(store.input(f.candidate.repoId, runId)).toBeUndefined()
+      expect(
+        store.investigation(f.candidate.repoId, runId)?.checks.length,
+      ).toBeGreaterThan(0)
+      expect(
+        store.observations(f.candidate.repoId, runId, '', 10).items.length,
+      ).toBeGreaterThan(0)
+      expect(
+        store.checks(f.candidate.repoId, runId, '', 10).items.length,
+      ).toBeGreaterThan(0)
+    }
     expect(store.report(f.candidate.repoId, report.reportId)).toEqual(report)
   } finally {
     records.close()
@@ -175,12 +248,8 @@ test('keeps missing retrieval evidence unavailable and reports only Host-compute
   const service = new EvaluationService(
     new EvaluationStore(records, f.policy),
     f.policy,
-    {
-      identity: f.judge,
-      async assess() {
-        return f.assessment
-      },
-    },
+    createActiveJudge(f.judge, f.assessment),
+    createActiveEvidenceTools,
   )
   try {
     const report = await service.evaluate(f.input, new AbortController().signal)
@@ -201,12 +270,17 @@ test('classifies provider failures as infrastructure failures without persisting
   const f = makeEvaluationFixture()
   const records = new SqliteStore(':memory:')
   const store = new EvaluationStore(records, f.policy)
-  const service = new EvaluationService(store, f.policy, {
-    identity: f.judge,
-    async assess() {
-      throw new Error('Provider unavailable')
+  const service = new EvaluationService(
+    store,
+    f.policy,
+    {
+      identity: f.judge,
+      async assess() {
+        throw new Error('Provider unavailable')
+      },
     },
-  })
+    createActiveEvidenceTools,
+  )
   try {
     await expect(
       service.evaluate(f.input, new AbortController().signal),
@@ -237,6 +311,7 @@ test.each(['citation', 'snapshot'])(
       }
       f.candidate.sourceRefs = [ref]
       f.input.sources[0]!.ref = ref
+      f.input.evidenceHandles[0]!.locator = ref.locator
       f.candidate.body =
         'Snapshot ' + 'a'.repeat(64) + '; source ' + commit + '.'
     }
@@ -245,12 +320,8 @@ test.each(['citation', 'snapshot'])(
     const service = new EvaluationService(
       new EvaluationStore(records, f.policy),
       f.policy,
-      {
-        identity: f.judge,
-        async assess() {
-          return f.assessment
-        },
-      },
+      createActiveJudge(f.judge, f.assessment),
+      createActiveEvidenceTools,
     )
     try {
       const report = await service.evaluate(
@@ -281,6 +352,7 @@ test('bounds core input before invoking Judge and never turns an invalid report 
         return f.assessment
       },
     },
+    createActiveEvidenceTools,
   )
   try {
     await expect(
@@ -299,22 +371,27 @@ test('aborts the owned Judge on timeout without automatically retrying or saving
   const store = new EvaluationStore(records, policy)
   let calls = 0
   let cleaned = false
-  const service = new EvaluationService(store, policy, {
-    identity: f.judge,
-    assess(_input, signal) {
-      calls++
-      return new Promise((_resolve, reject) => {
-        signal.addEventListener(
-          'abort',
-          () => {
-            cleaned = true
-            reject(signal.reason)
-          },
-          { once: true },
-        )
-      })
+  const service = new EvaluationService(
+    store,
+    policy,
+    {
+      identity: f.judge,
+      assess(_input, _runtime, signal) {
+        calls++
+        return new Promise((_resolve, reject) => {
+          signal.addEventListener(
+            'abort',
+            () => {
+              cleaned = true
+              reject(signal.reason)
+            },
+            { once: true },
+          )
+        })
+      },
     },
-  })
+    createActiveEvidenceTools,
+  )
   try {
     await expect(
       service.evaluate(f.input, new AbortController().signal),
@@ -337,12 +414,12 @@ test('checks model evidence references again before saving a finalized report', 
   f.assessment.dimensions.resultQuality.evidenceIds = ['forged-evidence']
   const records = new SqliteStore(':memory:')
   const store = new EvaluationStore(records, f.policy)
-  const service = new EvaluationService(store, f.policy, {
-    identity: f.judge,
-    async assess() {
-      return f.assessment
-    },
-  })
+  const service = new EvaluationService(
+    store,
+    f.policy,
+    createActiveJudge(f.judge, f.assessment),
+    createActiveEvidenceTools,
+  )
   try {
     await expect(
       service.evaluate(f.input, new AbortController().signal),
@@ -353,6 +430,162 @@ test('checks model evidence references again before saving a finalized report', 
         evaluationFingerprint(f.input, f.policy, f.judge),
       ),
     ).toBeUndefined()
+  } finally {
+    records.close()
+  }
+})
+
+test('a zero-check high-score answer remains inconclusive and retains the candidate', async () => {
+  const f = makeEvaluationFixture(),
+    records = new SqliteStore(':memory:')
+  const store = new EvaluationStore(records, f.policy)
+  store.saveCandidate(f.candidate)
+  const service = new EvaluationService(
+    store,
+    f.policy,
+    {
+      identity: f.judge,
+      async assess() {
+        return f.assessment
+      },
+    },
+    createActiveEvidenceTools,
+  )
+  try {
+    await expect(
+      service.evaluate(f.input, new AbortController().signal),
+    ).rejects.toMatchObject({ code: 'LYLFLOW_EVALUATION_INCONCLUSIVE' })
+    expect(
+      store.candidate(f.candidate.repoId, f.candidate.candidateId),
+    ).toEqual(f.candidate)
+    expect(
+      records.page(
+        'evaluation-reports:' + f.candidate.repoId,
+        '',
+        10,
+        records.maxRecordBytes,
+      ),
+    ).toHaveLength(0)
+    expect(
+      store.budget(
+        f.candidate.repoId,
+        f.candidate.candidateId,
+        stableDigest(f.policy),
+      ),
+    ).toMatchObject({ calls: 0 })
+  } finally {
+    records.close()
+  }
+})
+
+test('a required content claim discovered during investigation rejects on verified refutation', async () => {
+  const f = makeEvaluationFixture(),
+    records = new SqliteStore(':memory:')
+  const store = new EvaluationStore(records, f.policy)
+  const extra = {
+    claimId: 'discovered-core-assertion',
+    text: 'An additional core assertion needs verification',
+    dimensions: ['resultQuality' as const],
+    required: true,
+    status: 'unresolved' as const,
+    supportingIds: [],
+    refutingIds: [],
+    reason: 'Discovered while reading the source',
+  }
+  const service = new EvaluationService(
+    store,
+    f.policy,
+    {
+      identity: f.judge,
+      async assess(input, runtime, signal) {
+        runtime.plan([extra])
+        const assessment = await assessWithEvidence(
+          input,
+          runtime,
+          signal,
+          f.assessment,
+        )
+        assessment.checks.push({
+          ...extra,
+          status: 'refuted',
+          refutingIds: [runtime.observations()[0]!.evidenceId],
+        })
+        return assessment
+      },
+    },
+    createActiveEvidenceTools,
+  )
+  try {
+    const report = await service.evaluate(f.input, new AbortController().signal)
+    expect(report.stopReason).toBe('quality_refuted')
+    expect(report.decision.kind).toBe('rejected')
+    expect(report.decision.reasons).toContain(
+      'Required claim refuted: ' + extra.claimId,
+    )
+  } finally {
+    records.close()
+  }
+})
+
+test('exhausted active budgets remain shared across fresh runs without quality rejection', async () => {
+  const f = makeEvaluationFixture(),
+    records = new SqliteStore(':memory:')
+  const policy = { ...f.policy, maxToolCalls: 1 },
+    store = new EvaluationStore(records, policy)
+  let checks = 0
+  const judge = {
+    identity: f.judge,
+    async assess(
+      input: typeof f.input,
+      runtime: JudgeRuntime,
+      signal: AbortSignal,
+    ) {
+      const request = {
+        checkId: 'check-' + ++checks,
+        claimId: input.requiredChecks[0]!.claimId,
+        reason: 'Read missing evidence',
+        kind: 'read_source' as const,
+        handle: input.evidenceHandles[0]!.handle,
+      }
+      await runtime.executeRound([request], signal)
+      return f.assessment
+    },
+  }
+  const tools = (input: typeof f.input) => ({
+    ...createActiveEvidenceTools(input),
+    async execute(request: CheckRequest, signal: AbortSignal) {
+      const observation = await createActiveEvidenceTools(input).execute(
+        request,
+        signal,
+      )
+      return {
+        ...observation,
+        status: 'unavailable' as const,
+        complete: false,
+        errorCode: 'LYLFLOW_EVALUATION_READ_FAILED',
+      }
+    },
+  })
+  const service = new EvaluationService(store, policy, judge, tools)
+  try {
+    for (let attempt = 0; attempt < 2; attempt++)
+      await expect(
+        service.evaluate(f.input, new AbortController().signal),
+      ).rejects.toMatchObject({ code: 'LYLFLOW_EVALUATION_INCONCLUSIVE' })
+    const usage = store.budget(
+      f.candidate.repoId,
+      f.candidate.candidateId,
+      stableDigest(policy),
+    )
+    expect(usage).toMatchObject({ calls: 1, rounds: 1 })
+    expect(
+      records.page(
+        'evaluation-reports:' + f.candidate.repoId,
+        '',
+        10,
+        records.maxRecordBytes,
+      ),
+    ).toHaveLength(0)
   } finally {
     records.close()
   }

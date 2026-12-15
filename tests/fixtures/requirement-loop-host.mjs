@@ -346,6 +346,10 @@ async function runFixture(configPath) {
           judgedTaskIds: requests
             .map(judgeInput)
             .filter(Boolean)
+            .filter(
+              (input, index, all) =>
+                all.findIndex((item) => item.runId === input.runId) === index,
+            )
             .map((input) => input.candidate.taskId),
           evaluationReports: store
             .page(

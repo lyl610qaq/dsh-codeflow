@@ -15,7 +15,7 @@
 - [总计划的 Global Constraints](../2026-12-03-agent-as-judge.md#global-constraints) 全部适用，版本、预算和范围以总计划为唯一维护位置；本分计划不引入覆盖值。
 - 结果/来源/完整度/一致性门槛分别为 90/90/80/90；工具与召回提醒线为 80，仅标注；差异度不设入库门槛。
 - 使用隔离工作区；模型与嵌入不占项目写锁；正文或策略改变不得复用失效报告；原始 raw 不删除。
-- 当前状态：主动取证修订待执行；此前冻结证据评测已由 `ef3cabc` 实现。以 [总计划的合并状态](../2026-12-03-agent-as-judge.md#合并后的实施状态) 区分已交付能力与本轮修订待办。
+- 当前状态：主动取证代码已实现，自动验证与渲染验收分别记录；当前 Windows 锁屏阻止渲染验收。最终验收完成前，不把任务级清单标为完成；见 [总计划状态](../2026-12-03-agent-as-judge.md#合并后的实施状态)。
 
 ## Review Focus
 
@@ -40,7 +40,7 @@
 
 `Task.evidence.knowledgeSummary` 为 `{accepted,annotated,rejected,unchanged: number; outcome: 'accepted'|'partial'|'rejected'|'unchanged'}`，逐页结果分页存于 evaluation-results；`evidence.importProgress` 固定 documents、commit、nextIndex，`evidence.evaluationRetry` 为 `{candidateId: string; attempts: number; nextAt: number; errorCode: string}`。评测重试与已有编译/检查修复 attempts 分离。
 
-`evidence.evaluationInvestigation` 仅存 `{candidateId,runId,status,stopReason?:string}`，详细主张与预算从 EvaluationStore 读取。inconclusive 不增加 rejected 计数，不推进该页为已完成；人工补充来源/调整预算形成新输入身份或显式 retry 后恢复。基础设施重试共享原调查的累计主动工具预算；显式 retry 重置 evaluationRetry 的周期需同时保留前次审计，不只清空 Task.attempts。
+`evidence.evaluationInvestigation` 仅存候选、runId 和状态摘要；控制器同时把 `{candidateId,runId,status,stopReason?,usage}` 写入 `evaluation-task-investigations:<repoId>`，API 优先读取该检查点以展示运行中的状态，详细主张与观察从 EvaluationStore 分页读取。inconclusive 不增加 rejected 计数，不推进该页为已完成；人工补充来源/调整预算形成新输入身份或显式 retry 后恢复。基础设施重试共享原调查的累计主动工具预算；显式 retry 重置 evaluationRetry 的周期需同时保留前次审计，不只清空 Task.attempts。
 
 - [ ] **1. 写失败测试。** 合并/上传/反馈各验证四门槛通过且工具 20 分仍入库；结果 89 分旧页和向量未变、无新历史，任务最后 completed 且 knowledgeSummary.rejected=1。初始化三个文档中第二个拒绝，断言第三个处理且 nextIndex=3；全部拒绝时正常完成并显示 0 收录。重启不按 accepted 数量重推游标。
 - [ ] **2. 验证 RED。** `pnpm run build` 后执行 `pnpm exec vitest run tests/wiki-evaluation.spec.ts tests/wiki-init.spec.ts tests/default-model-route.spec.ts tests/runner.spec.ts`。

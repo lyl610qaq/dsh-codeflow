@@ -11,6 +11,9 @@ import {
 import { buildJudgePrompt } from '../src/evaluation/rubric.ts'
 import { makeEvaluationFixture } from './helpers/evaluation.ts'
 import { createLoopHost } from './fixtures/requirement-loop-host.mjs'
+import { judgeObservations } from './fixtures/evaluation-response.mjs'
+import type { EvidenceObservation } from '../src/evaluation/types.ts'
+import { LylflowError } from '../src/error.ts'
 import example from '../config.example.json'
 
 test('rejects malformed model output and forged evidence while preserving missing process scores', () => {
@@ -86,8 +89,22 @@ test('real AgentLoop Judge pins the actual default model in an independent read-
     const judge = createJudge(ctx, config, root)
     expect(judge.identity).toEqual({ provider: 'fixture', model: 'fixture' })
     expect(
-      (await judge.assess(f.input, new AbortController().signal)).dimensions
-        .resultQuality.score,
+      (
+        await judge.assess(
+          f.input,
+          {
+            runId: 'direct',
+            plan() {},
+            async executeRound() {
+              return []
+            },
+            observations() {
+              return []
+            },
+          },
+          new AbortController().signal,
+        )
+      ).dimensions.resultQuality.score,
     ).toBe(90)
     expect(requests).toHaveLength(1)
     expect(requests[0].model).toBe('fixture')
@@ -96,6 +113,8 @@ test('real AgentLoop Judge pins the actual default model in an independent read-
     expect(tools).not.toContain('edit')
     expect(tools).not.toContain('pwsh')
     expect(tools).not.toContain('lylflow_read')
+    expect(tools).toContain('judge_check')
+    expect(tools).toContain('judge_plan')
     const sessions = await ctx.sessionPersistence.list()
     expect(
       sessions.filter(
@@ -146,10 +165,171 @@ test('cancelling a real Judge releases its activation and both owned Agents befo
       root,
     )
     const controller = new AbortController()
-    const result = judge.assess(f.input, controller.signal)
+    const result = judge.assess(
+      f.input,
+      {
+        runId: 'cancel',
+        plan() {},
+        async executeRound() {
+          return []
+        },
+        observations() {
+          return []
+        },
+      },
+      controller.signal,
+    )
     await started
     controller.abort(new Error('Fixture cancellation'))
     await expect(result).rejects.toThrow('Fixture cancellation')
+    expect(ctx.agents.list()).toEqual([])
+  } finally {
+    await ctx.fiber.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
+}, 30000)
+
+test('real Judge selects a repository check only after observing a contradictory source', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'lylflow-adaptive-judge-'))
+  const f = makeEvaluationFixture()
+  const observations: EvidenceObservation[] = []
+  const choices: string[] = []
+  const { ctx, requests } = await createLoopHost(root, async (options) => {
+    const observed = judgeObservations(options)
+    if (!observed.length)
+      return {
+        __tool: 'judge_check',
+        args: {
+          requests: [
+            {
+              checkId: 'read-source',
+              claimId: f.input.requiredChecks[0]!.claimId,
+              kind: 'read_source',
+              handle: 'source-grant',
+              reason: 'Verify source before scoring',
+            },
+          ],
+        },
+      }
+    if (observed.length === 1 && observed[0]!.excerpt.includes('CONTRADICTION'))
+      return {
+        __tool: 'judge_check',
+        args: {
+          requests: [
+            {
+              checkId: 'read-code',
+              claimId: f.input.requiredChecks[0]!.claimId,
+              kind: 'read_repository',
+              handle: 'repository-grant',
+              reason:
+                'Resolve the observed source contradiction against the fixed implementation',
+            },
+          ],
+        },
+      }
+    const result = structuredClone(f.assessment)
+    const ids = observed.map((item) => item.evidenceId)
+    for (const dimension of Object.values(result.dimensions))
+      dimension.evidenceIds = ids
+    result.checks = f.input.requiredChecks.map((claim) => ({
+      ...claim,
+      status: 'supported',
+      supportingIds: ids,
+      refutingIds: [],
+      reason: 'Fixed code resolves source ambiguity',
+    }))
+    return result
+  })
+  try {
+    const judge = createJudge(
+      ctx,
+      ConfigSchema.parse({ ...example, agentPreset: 'fixture' }),
+      root,
+    )
+    await judge.assess(
+      f.input,
+      {
+        runId: 'adaptive',
+        plan() {},
+        observations: () => observations,
+        async executeRound(checks) {
+          return checks.map((check) => {
+            choices.push(check.kind)
+            const observation: EvidenceObservation = {
+              evidenceId: check.checkId,
+              checkId: check.checkId,
+              repoId: f.input.candidate.repoId,
+              locator: check.handle,
+              digest: 'fixed',
+              kind: check.kind,
+              version: 'fixed-commit',
+              observedAt: new Date().toISOString(),
+              status: 'available',
+              excerpt:
+                check.kind === 'read_source'
+                  ? 'CONTRADICTION: documentation and implementation differ'
+                  : 'Fixed implementation establishes acknowledgement ordering',
+              complete: true,
+            }
+            observations.push(observation)
+            return observation
+          })
+        },
+      },
+      AbortSignal.timeout(10000),
+    )
+    expect(choices).toEqual(['read_source', 'read_repository'])
+    expect(requests).toHaveLength(3)
+    expect(ctx.agents.list()).toEqual([])
+  } finally {
+    await ctx.fiber.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
+}, 30000)
+
+test('a terminal Host investigation stop aborts the real Judge before another model request', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'lylflow-stopped-judge-'))
+  const f = makeEvaluationFixture()
+  const { ctx, requests } = await createLoopHost(root, async () => ({
+    __tool: 'judge_check',
+    args: {
+      requests: [
+        {
+          checkId: 'over-budget',
+          claimId: 'core-source',
+          reason: 'Read source',
+          kind: 'read_source',
+          handle: 'source-grant',
+        },
+      ],
+    },
+  }))
+  try {
+    const judge = createJudge(
+      ctx,
+      ConfigSchema.parse({ ...example, agentPreset: 'fixture' }),
+      root,
+    )
+    await expect(
+      judge.assess(
+        f.input,
+        {
+          runId: 'stopped',
+          plan() {},
+          observations() {
+            return []
+          },
+          async executeRound() {
+            throw new LylflowError(
+              'EVALUATION_INCONCLUSIVE',
+              'Investigation stopped: budget_exhausted',
+            )
+          },
+        },
+        AbortSignal.timeout(10000),
+      ),
+    ).rejects.toMatchObject({ code: 'LYLFLOW_EVALUATION_INCONCLUSIVE' })
+    expect(requests).toHaveLength(1)
     expect(ctx.agents.list()).toEqual([])
   } finally {
     await ctx.fiber.dispose()

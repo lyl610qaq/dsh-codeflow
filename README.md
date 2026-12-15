@@ -2,7 +2,7 @@
 
 Lylflow 接收签名需求事件，按仓库检索知识，由子 agent 拆分和实现，在候选 SHA 的独立检出中编译和运行单测，通过后创建草稿 PR；确认人工合并后归档证据，独立 Judge 评测知识候选，内容达标后更新项目 Wiki 和 SQLite 向量索引。下一条需求使用远端最新代码和已收录知识。
 
-知识界面来自固定的 `@weibaohui/dsh-kb@0.7.19`，项目 API 和持久化由 Lylflow 提供。勿同时启用独立 dsh-kb Host 或旧 Eli 服务。兼容范围见 package.json；本轮使用 DSH `0.2.3-alpha.4` / Cordis `4.2.0-alpha.3` 完成真实运行时离线闭环和 Web 界面检查。历史兼容范围保留，旧运行时的新 Judge 流程另行验证；Node 最低 `24.21.0`。
+知识界面来自固定的 `@weibaohui/dsh-kb@0.7.19`，项目 API 和持久化由 Lylflow 提供。勿同时启用独立 dsh-kb Host 或旧 Eli 服务。兼容范围见 package.json；当前主动 Judge 修订使用 DSH `0.2.3-alpha.4` / Cordis `4.2.0-alpha.3` 集成验证，最新结果见 [验证记录](docs/verification/agent-as-judge.md)。历史兼容范围保留，未重跑的运行时单独列明；Node 最低 `24.21.0`。
 
 ## 构建与安装
 
@@ -65,7 +65,7 @@ pnpm dsh plugin --profile web add C:/Users/13211/Desktop/myproject/dsh-plugin/ly
 
 ## 知识评测与入库
 
-合并后的知识、文档初始化、上传、反馈和渐进 Wiki 均经过同一个独立评测流程。Judge 使用部署时的默认 provider/model，在独立只读 Session 中返回结构化结果；没有仓库写工具。PR 前的代码检查和发布条件保持独立。
+合并后的知识、文档初始化、上传、反馈和渐进 Wiki 均经过同一个独立评测流程。Judge 使用部署时的默认 provider/model 和 reasoningEffort，在独立 Session 中规划必查项，通过 Host 发放的句柄读取固定提交、不可变 raw、同项目 Wiki 和历史过程证据，再根据发现追加检查。Judge 不能提供任意路径、URL 或 shell 命令；PR 前的代码检查和发布条件保持独立。
 
 | 维度 | 判定用途与默认门槛 |
 | --- | --- |
@@ -77,27 +77,29 @@ pnpm dsh plugin --profile web add C:/Users/13211/Desktop/myproject/dsh-plugin/ly
 | 一致性 | 至少 90；确无旧页或相关对照页时可不适用 |
 | 检索质量 | 低于 80 标注；Precision/Recall 另按固定参考集计算 |
 
-四项内容门槛分别达标才收录，不使用总分抵消某项缺陷。核心矛盾或缺少关键引用会导致淘汰。工具或检索低分、过程覆盖不足只作标注。没有有效参考集时，实测 Precision/Recall 为 null；数据不足和不适用分别显示，均不补成 0 或 100。
+四项内容门槛分别达标且必查项证据充分才收录，不使用总分抵消某项缺陷。已核验的内容低分、核心矛盾或缺少关键引用可以提前结束并淘汰；尚未完成的维度保留 unavailable/null。工具或检索低分、历史过程覆盖不足只作标注。没有有效参考集时，实测 Precision/Recall 为 null；数据不足和不适用分别显示，均不补成 0 或 100。
 
-质量淘汰是该候选的终态：保留报告和 raw 原件，删除候选全文及其评测输入副本，不生成新页面、历史或向量，旧知识继续可用。模型、IO、非法输出或超时属于评测失败，默认额外重试两次，共最多三次；复用已经编译的候选，耗尽后阻塞在 `writing_wiki`。任务完成与知识收录是不同结果，初始化可显示部分收录或全部淘汰；拒绝中间文档不会跳过后续文档。
+质量淘汰是该候选的终态：保留报告和 raw 原件，删除候选全文及其评测输入副本，不生成新页面、历史或向量，旧知识继续可用。关键证据不足或预算耗尽为 inconclusive，保留候选、检查和证据账本，阻塞在 `writing_wiki` 等待补充，不计为质量淘汰。模型、IO、非法输出或超时属于评测失败，默认额外重试两次，共最多三次；复用已经编译的候选，主动预算跨重试累计。任务完成与知识收录是不同结果，初始化可显示部分收录或全部淘汰；拒绝中间文档不会跳过后续文档。
 
-`evaluation` 缺省启用且没有绕过开关；可配置四项内容门槛、两项过程提醒线，以及输入、报告、轨迹、参考集和超时预算，默认值见 [配置示例](config.example.json)。实际工具轨迹跨同任务所有尝试累计，落盘前移除凭据和自由文本中的敏感内容。Judge 输入优先保留候选、来源、规则和对照正文；过程片段超限时显示覆盖不足，完整采集仍按持久预算保存。
+`evaluation` 缺省启用且没有绕过开关；可配置四项内容门槛、两项过程提醒线，以及输入、报告、轨迹、参考集和超时预算，默认值见 [配置示例](config.example.json)。主动调查默认最多 16 次工具调用、8 轮检查、256 KiB 新证据和单次 64 KiB 工具输出；失败请求和分页也计次。同一候选、同一策略的自动重试与重启不重置预算。实际工具轨迹跨同任务所有尝试累计，落盘前移除凭据和敏感自由文本；输入超限不截断候选和核心来源。
 
-`repositories[].retrievalReferenceFile` 可指向部署方维护的本地 JSON 数组。每条记录包含 `repoId`、`queryDigest`、`snapshotDigest`、`referenceVersion`、`baselineSha`、`expectedPageIds`、`complete`；只有完整非空、项目及查询/快照/基线精确匹配的记录参与实测。参考答案不能由被评任务临时生成。
+隔离验证默认关闭。启用 `evaluation.verificationEnabled` 后，只能选择 `repositories[].verificationProfiles` 中登记的配置，在固定提交的临时检出中执行，默认最多两次；配置字段沿用部署的 `checks`。取消会等待验证进程停止，终止状态未知时隔离检出。已有旧页、相关 Wiki、语料模型或验证环境变化会使尚未提交的报告需要重新调查。
 
-现有 Wiki 详情显示当前文件摘要与世代的七维结果，蒸馏队列显示收录、标注、淘汰和未变数量。项目报告通过 `/dsh-kb/api/evaluations?kb=repo-N&taskId=...` 分页查询，详情通过 `/dsh-kb/api/evaluations/report?kb=repo-N&reportId=...` 读取。人工编辑、历史恢复和升级前的页面显示未评测，不继承旧版评分。
+`repositories[].retrievalReferenceFile` 可指向部署方维护的本地 JSON 数组。每条新记录包含 `repoId`、`queryDigest`、`corpusSnapshotDigest`、`referenceVersion`、`baselineSha`、`expectedPageIds`、`complete`；只有完整非空、项目及查询/语料/基线精确匹配的记录参与实测。语料摘要绑定有效页面摘要、世代及索引模型，不包含 query、topK 或返回结果；实际排序和注入片段另存 `retrievalResultDigest`。漏召回降低 Recall，不使参考集失效；Judge 后续查询不改变历史过程指标。旧 `snapshotDigest` 记录保持可读，但不能冒充新的语料参考身份。参考答案不能由被评任务临时生成。
+
+现有 Wiki 详情显示当前文件摘要与世代的七维结果，蒸馏队列显示收录、标注、淘汰和未变数量，以及“证据不足，待补充”或“评测服务失败”。报告通过 `/dsh-kb/api/evaluations?kb=repo-N&taskId=...` 分页查询，详情通过 `/dsh-kb/api/evaluations/report?kb=repo-N&reportId=...` 读取。调查详情通过同项目的 `/dsh-kb/api/evaluations/investigation?kb=repo-N&runId=...` 和 `/dsh-kb/api/evaluations/checks?kb=repo-N&runId=...` 展开主张、检查、支持/反驳证据、累计调用与停止原因；缺失 token 用量显示未知。没有适用报告的人工新版本显示未评测，候选调查不覆盖旧页报告。
 
 自动冲突的接受或合并会持久排队重评，HTTP 返回 202 和原任务 ID。外部编辑模式只确认已经保存的选定全文，不覆写文件；未决及被拒绝的选定版本不会进入索引或召回。保存后再改文件会使旧选择失效，需重新读取并提交选择。
 
-渐进 Wiki 先评测整代页面，再发布固定快照；任何候选被淘汰时保留原活动快照。单页冲突决议后继续完成整代恢复，接受的合并正文纳入新的固定快照。升级与回退见 [Agent as a Judge 升级指南](docs/upgrade-guide/agent-as-judge/guide.md)，测试证据和未验证项见 [验证记录](docs/verification/agent-as-judge.md)。
+渐进 Wiki 先评测整代页面，再发布固定快照；任何候选被淘汰时保留原活动快照。单页冲突决议后继续完成整代恢复，接受的合并正文纳入新的固定快照。SQLite schema 为 v5；主动报告为 v2，历史 v1 报告继续展示但不能用于新的主动调查授权。升级与回退见 [主动调查升级指南](docs/upgrade-guide/active-agent-judge/guide.md)，测试证据和未验证项见 [验证记录](docs/verification/agent-as-judge.md)。
 
 ## 项目知识目录
 
 ```text
 <dataRoot>/
   lylflow.sqlite
-  config.v3-backup.json  # 从 v3 数据库升级时的配置副本
-  lylflow.sqlite.v3-backup.sqlite
+  config.v4-backup.json  # 主动调查升级前保留的配置副本
+  lylflow.sqlite.v4-backup.sqlite
   backups/<migration-id>/
   transport/
 <wikiRoot>/projects/repo-<id>/

@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 建立可恢复的候选、证据和报告存储，并提供可回滚的数据库 v3 升级。
+**Goal:** 建立可恢复的候选、证据和报告存储，并提供可回滚的数据库 v5 升级。
 
 **Architecture:** 沿用总计划的“规则计算 + 独立 Judge + Host 入库判定”架构。本分计划只负责下面界定的模块，消费前置分计划的公开接口；共享契约以其所属分计划为准。
 
@@ -15,7 +15,7 @@
 - [总计划的 Global Constraints](../2026-12-03-agent-as-judge.md#global-constraints) 全部适用，版本、预算和范围以总计划为唯一维护位置；本分计划不引入覆盖值。
 - 结果/来源/完整度/一致性门槛分别为 90/90/80/90；工具与召回提醒线为 80，仅标注；差异度不设入库门槛。
 - 使用隔离工作区；模型与嵌入不占项目写锁；正文或策略改变不得复用失效报告；原始 raw 不删除。
-- 当前状态：主动取证修订待执行；此前冻结证据评测已由 `ef3cabc` 实现。以 [总计划的合并状态](../2026-12-03-agent-as-judge.md#合并后的实施状态) 区分已交付能力与本轮修订待办。
+- 当前状态：主动取证代码已实现，自动验证与渲染验收分别记录；当前 Windows 锁屏阻止渲染验收。最终验收完成前，不把任务级清单标为完成；见 [总计划状态](../2026-12-03-agent-as-judge.md#合并后的实施状态)。
 
 ## Review Focus
 
@@ -26,7 +26,7 @@
 
 **前置分计划：** [分计划 01](01-policy-and-rules.md)
 
-**产出契约：** EvaluationStore、分块记录协议、v2 备份与 v3 数据库。
+**产出契约：** EvaluationStore、分块记录协议、v4 备份与 v5 数据库。
 
 **完成标准：** 重启后报告完整；拒绝清除候选全文但保留 raw；升级备份有效且失败不推进版本。
 
@@ -34,7 +34,7 @@
 
 ## Task 2 — 持久候选、证据和报告，并升级数据库
 
-**Files:** 新建 `src/evaluation/store.ts`、`tests/evaluation-store.spec.ts`；修改 `src/sqlite-store.ts`、`src/index.ts`、`tests/wiki-schema.spec.ts`；新建 `docs/upgrade-guide/agent-as-judge/guide.md`。
+**Files:** 新建 `src/evaluation/store.ts`、`tests/evaluation-store.spec.ts`；修改 `src/sqlite-store.ts`、`src/index.ts`、`tests/wiki-schema.spec.ts`；新建 `docs/upgrade-guide/active-agent-judge/guide.md`。
 
 **Interfaces:** `EvaluationStore` 构造函数为 `constructor(readonly records: SqliteStore, readonly policy: EvaluationPolicy)`，提供 `saveCandidate(candidate: Candidate): void`、`candidate(repoId: string, candidateId: string): Candidate|undefined`、`saveInput(reportId: string, input: EvaluationInput): void`、`input(repoId: string, reportId: string): EvaluationInput|undefined`、`saveReport(report: EvaluationReport): void`、`report(repoId: string, reportId: string): EvaluationReport|undefined`、`rejectCandidate(report: EvaluationReport): void`。后续专用采集模块通过 records 使用同一事务和预算，不再打开 SQLite 连接。报告写入和候选清理终态同事务，manifest/chunks 组合读取验证总摘要。
 
@@ -46,9 +46,9 @@ CheckExecution 保存在 `evaluation-checks:<repoId>:<runId>`，`saveCheck(repoI
 
 - [ ] **1. 写失败测试。** 使用真实临时 SQLite：两个任务对同页生成不同 candidateId/reportId；重开后报告保持；不同 repoId 读同 ID 得 undefined；分块缺块/错摘要报错。拒绝后 candidate 为 undefined、报告 decision.kind 为 rejected，候选及输入中的候选全文清除，raw 未动。新增调查/工具完成前后崩溃、重复 checkId、跨项目证据、累计预算及分页测试；inconclusive 保留候选和调查原因。所有记录 bytes <= maxRecordBytes。
 - [ ] **2. 验证 RED。** `pnpm exec vitest run tests/evaluation-store.spec.ts tests/wiki-schema.spec.ts`。
-- [ ] **3. 实现存储及升级。** SQLite user_version 从 2 提到 3；v2 升级前创建 `<db>.v2-backup.sqlite` 并 quick_check、核对版本，v1 路径先按既有规则保留 v1 备份再升级。数据库和 `config.v2-backup.json` 均在现有根锁取得后处理；备份失败不启动新 writer。保留所有旧 records/任务/旧 pending 意图，不直接删除或给旧缓存补造分数。空库直接 v3，未来版本拒绝。分块键包含 manifest 身份，清理操作幂等，拒绝报告只保存受限证据摘录。
-- [ ] **4. 验证 GREEN。** 重跑两组测试与 `pnpm run typecheck`；测试 v1/v2 数据不丢、v2 备份可由旧 reader 打开、未来版本拒绝、备份失败原版本不变。升级指南记录停止旧 Host、备份、配置默认门槛及恢复备份回滚。
-- [ ] **5. 提交。** `git commit -m "feat: persist evaluation evidence and migrate storage to v3"`。
+- [ ] **3. 实现存储及升级。** SQLite user_version 从已发布的 4 提到 5；打开 v1–v4 时先保留 `<db>.vN-backup.sqlite`，核对原版本和 quick_check，再启用 v5 writer。根锁内保存 `config.v4-backup.json`；已有备份不覆盖，备份失败不启动新 writer。保留旧 records、任务及 pending 意图；旧报告保持可读，但不补造主动调查。空库直接 v5，未来版本拒绝。分块键包含 manifest 身份，清理操作幂等，拒绝报告只保存受限证据摘录。
+- [ ] **4. 验证 GREEN。** 重跑两组测试与 `pnpm run typecheck`；测试 v1–v4 数据不丢、v4 备份保持原版本可回退、未来版本拒绝、备份失败原版本不变。升级指南记录停止旧 Host、备份、配置默认门槛及恢复备份回滚。
+- [ ] **5. 提交。** `git commit -m "feat: persist evaluation evidence and migrate storage to v5"`。
 
 ## 回填与后续
 

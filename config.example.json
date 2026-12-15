@@ -16,6 +16,7 @@
         "outputBytes": 65536,
         "graceMs": 10000
       },
+      "verificationProfiles": {},
       "documents": ["README.md"]
     }
   ],
@@ -90,7 +91,13 @@
     "traceBytes": 4194304,
     "relatedPages": 4,
     "referenceBytes": 1048576,
-    "referenceEntries": 1000
+    "referenceEntries": 1000,
+    "maxToolCalls": 16,
+    "maxCheckRounds": 8,
+    "activeEvidenceBytes": 262144,
+    "toolResultBytes": 65536,
+    "maxVerificationRuns": 2,
+    "verificationEnabled": false
   },
   "wikiWeb": {
     "access": "local-owner",

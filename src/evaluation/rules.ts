@@ -128,5 +128,24 @@ export function evaluationFingerprint(
   policy: EvaluationPolicy,
   judge: JudgeIdentity,
 ): string {
-  return stableDigest({ input, policy, judge })
+  const model = {
+    provider: judge.provider,
+    model: judge.model,
+    ...(judge.reasoningEffort === undefined
+      ? {}
+      : { reasoningEffort: judge.reasoningEffort }),
+  }
+  return stableDigest({ input, policy, judge: model })
+}
+
+/** Bind the immutable request to the final investigation evidence.
+ * @param requestFingerprint Candidate, policy, model and initial evidence identity.
+ * @param investigationDigest Complete investigation ledger identity.
+ * @returns Final report identity.
+ */
+export function reportFingerprint(
+  requestFingerprint: string,
+  investigationDigest: string,
+): string {
+  return stableDigest({ requestFingerprint, investigationDigest })
 }

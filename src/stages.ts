@@ -39,6 +39,7 @@ import { commitImplementation } from './host-commit.ts'
 import { EvaluationStore } from './evaluation/store.ts'
 import { EvaluationAdmission } from './evaluation/admission.ts'
 import { createJudge } from './evaluation/judge.ts'
+import { createTaskEvidenceTools } from './evaluation/evidence-tools.ts'
 import {
   compileWikiPage,
   KnowledgeResult,
@@ -341,6 +342,22 @@ export function createStages(
   wiki.admission ??= new EvaluationAdmission(
     evaluations,
     () => config.evaluation,
+    (input) => {
+      const task = store.task(input.candidate.taskId)
+      if (!task)
+        throw new LylflowError(
+          'EVALUATION_ADMISSION',
+          'Evidence task is unavailable',
+        )
+      return createTaskEvidenceTools(input, {
+        task,
+        wiki,
+        index,
+        config,
+        store: evaluations,
+        commandPort: port,
+      })
+    },
   )
   function judge(task: Task) {
     return createJudge(ctx, config, repo(task).localPath)
@@ -373,40 +390,39 @@ export function createStages(
         : index,
       evaluations,
       judge: judge(task),
+      commandPort: port,
       config,
       async compile(prompt, compileSignal) {
         const handle = await parent(task, compileSignal)
         try {
-          return z
-            .object({ summary: z.string() })
-            .parse(
-              await runChild(
-                ctx,
-                handle.agent,
-                repo(task).localPath,
-                'planning',
-                prompt,
-                completedSchema,
-                config,
-                repo(task).checks,
-                compileSignal,
-                undefined,
-                (childId) =>
-                  store.put('task-sessions', childId, {
-                    taskId: task.id,
-                    parentId: handle.agent.id,
-                    phase: 'wiki',
-                  }),
-                undefined,
-                {
-                  repoId: task.target.repoId,
+          return z.object({ summary: z.string() }).parse(
+            await runChild(
+              ctx,
+              handle.agent,
+              repo(task).localPath,
+              'planning',
+              prompt,
+              completedSchema,
+              config,
+              repo(task).checks,
+              compileSignal,
+              undefined,
+              (childId) =>
+                store.put('task-sessions', childId, {
                   taskId: task.id,
-                  attemptId: wikiAttempt(task, 'wiki'),
+                  parentId: handle.agent.id,
                   phase: 'wiki',
-                  store: evaluations,
-                },
-              ),
-            ).summary
+                }),
+              undefined,
+              {
+                repoId: task.target.repoId,
+                taskId: task.id,
+                attemptId: wikiAttempt(task, 'wiki'),
+                phase: 'wiki',
+                store: evaluations,
+              },
+            ),
+          ).summary
         } finally {
           await handle.dispose()
         }
@@ -785,7 +801,15 @@ export function createStages(
           wiki,
           config.wikiDisclosure,
           signal,
-          { task, config, wiki, index, evaluations, judge: judge(task) },
+          {
+            task,
+            config,
+            wiki,
+            index,
+            evaluations,
+            judge: judge(task),
+            commandPort: port,
+          },
         )
         return {
           kind: 'advance',
@@ -848,7 +872,10 @@ export function createStages(
             'sources/' + digest(path),
             signal,
           )
-          if (acceptedPage) pages.push(acceptedPage)
+          if (acceptedPage) {
+            pages.push(acceptedPage)
+            await index.index(task.target.repoId, acceptedPage, signal)
+          }
           progress.nextIndex++
           checkpoint(task, {
             importCommit: commit,

@@ -39,20 +39,25 @@ const SnapshotContent = z.object({
   model: z.string(),
   topK: z.number().int().nonnegative(),
   baselineSha: z.string().nullable(),
-  purpose: z.enum(['requirement', 'related', 'disclosure']),
+  purpose: z.enum(['requirement', 'related', 'disclosure', 'investigation']),
   ranked: z.array(Ranked),
   injected: z.array(Injected),
   coverage: Coverage,
+  corpusSnapshotDigest: z.string().min(1).nullable().optional(),
 })
 /** Durable retrieval evidence; digest excludes the capture ID. */
 export const RetrievalSnapshot = SnapshotContent.extend({
   id: z.string(),
   queryDigest: z.string(),
   snapshotDigest: z.string(),
+  retrievalResultDigest: z.string().min(1).optional(),
 }).superRefine((value, ctx) => {
   if (
     value.queryDigest !== hash(value.query) ||
-    value.snapshotDigest !== hash(JSON.stringify(SnapshotContent.parse(value)))
+    value.snapshotDigest !==
+      hash(JSON.stringify(SnapshotContent.parse(value))) ||
+    (value.retrievalResultDigest !== undefined &&
+      value.retrievalResultDigest !== resultDigest(value))
   )
     ctx.addIssue({
       code: 'custom',
@@ -69,16 +74,24 @@ export const RetrievalSnapshot = SnapshotContent.extend({
     })
 })
 export type RetrievalSnapshot = z.infer<typeof RetrievalSnapshot>
-/** A complete, explicitly versioned answer set for one exact retrieval snapshot. */
-export const RetrievalReference = z.object({
-  repoId: z.string(),
-  queryDigest: z.string(),
-  snapshotDigest: z.string(),
-  referenceVersion: z.string().trim().min(1),
-  baselineSha: z.string().nullable(),
-  expectedPageIds: z.array(z.string()),
-  complete: z.boolean(),
-})
+/** A complete, versioned answer set for one query over an exact corpus revision. */
+export const RetrievalReference = z
+  .object({
+    repoId: z.string(),
+    queryDigest: z.string(),
+    corpusSnapshotDigest: z.string().min(1).optional(),
+    snapshotDigest: z.string().optional(),
+    referenceVersion: z.string().trim().min(1),
+    baselineSha: z.string().nullable(),
+    expectedPageIds: z.array(z.string()),
+    complete: z.boolean(),
+  })
+  .refine(
+    (value) =>
+      value.corpusSnapshotDigest !== undefined ||
+      value.snapshotDigest !== undefined,
+    'Reference requires a corpus or legacy snapshot identity',
+  )
 export type RetrievalReference = z.infer<typeof RetrievalReference>
 const Scope = z.object({
   repoId: z.string(),
@@ -104,6 +117,17 @@ const Index = z.object({
 })
 function hash(value: string) {
   return createHash('sha256').update(value).digest('hex')
+}
+function resultDigest(value: z.infer<typeof SnapshotContent>) {
+  return hash(
+    JSON.stringify({
+      query: value.query,
+      model: value.model,
+      topK: value.topK,
+      ranked: value.ranked,
+      injected: value.injected,
+    }),
+  )
 }
 
 /**
@@ -131,6 +155,7 @@ export function buildRetrievalSnapshot(
     id: randomUUID(),
     queryDigest,
     snapshotDigest: hash(JSON.stringify(content)),
+    retrievalResultDigest: resultDigest(content),
   }
 }
 
@@ -280,15 +305,23 @@ export function measureRetrieval(
     recall: null,
     reason,
   })
+  if (snapshot.purpose === 'investigation')
+    return unavailable(
+      'Investigation searches are not historical retrieval evidence',
+    )
+  if (snapshot.coverage.status !== 'complete')
+    return unavailable('Retrieval corpus coverage is not complete')
   if (!reference)
     return unavailable('No reference set is configured for this snapshot')
+  if (!snapshot.corpusSnapshotDigest || !reference.corpusSnapshotDigest)
+    return unavailable('A verified corpus identity is unavailable')
   if (!reference.complete) return unavailable('Reference set is incomplete')
   if (!reference.referenceVersion.trim())
     return unavailable('Reference set has no version')
   if (
     reference.repoId !== snapshot.repoId ||
     reference.queryDigest !== snapshot.queryDigest ||
-    reference.snapshotDigest !== snapshot.snapshotDigest ||
+    reference.corpusSnapshotDigest !== snapshot.corpusSnapshotDigest ||
     reference.baselineSha !== snapshot.baselineSha
   )
     return unavailable(
@@ -323,6 +356,11 @@ export function recordRetrieval(
   scope: z.infer<typeof Scope>,
   snapshot: RetrievalSnapshot,
 ): string {
+  if (snapshot.purpose === 'investigation')
+    throw new LylflowError(
+      'EVALUATION_RETRIEVAL_INVALID',
+      'Investigation searches belong to observations, not historical retrievals',
+    )
   if (scope.repoId !== snapshot.repoId)
     throw new LylflowError(
       'EVALUATION_RETRIEVAL_INVALID',

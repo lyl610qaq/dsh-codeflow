@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { Target } from './store.ts'
 import { EvaluationPolicy } from './evaluation/policy.ts'
 const positive = z.number().int().positive()
-const CheckProfile = z.object({
+export const CheckProfile = z.object({
   prepare: z.array(z.string().min(1)).min(1).optional(),
   compile: z.array(z.string().min(1)).min(1),
   unit: z.array(z.string().min(1)).min(1),
@@ -11,6 +11,7 @@ const CheckProfile = z.object({
   outputBytes: positive,
   graceMs: positive,
 })
+export type CheckProfile = z.infer<typeof CheckProfile>
 export const ConfigSchema = z
   .object({
     dataRoot: z.string().min(1),
@@ -21,6 +22,9 @@ export const ConfigSchema = z
           localPath: z.string().min(1),
           gitRemote: z.string().min(1).optional(),
           checks: CheckProfile,
+          verificationProfiles: z
+            .record(z.string().min(1), CheckProfile)
+            .default({}),
           documents: z.array(z.string()).default(['README.md']),
           knowledgeManifest: z.string().min(1).optional(),
           retrievalReferenceFile: z

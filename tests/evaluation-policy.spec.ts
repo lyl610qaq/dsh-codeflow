@@ -59,7 +59,7 @@ test.each([NaN, Infinity, -1, 101, null])(
   },
 )
 
-test('rejects fabricated non-applicability when comparison evidence exists', () => {
+test('keeps unsupported non-applicability inconclusive when comparison evidence exists', () => {
   const f = makeEvaluationFixture()
   f.assessment.dimensions.consistency = {
     status: 'not_applicable',
@@ -68,7 +68,7 @@ test('rejects fabricated non-applicability when comparison evidence exists', () 
     evidenceIds: [],
   }
   expect(() => decideEvaluation(f.facts, f.assessment, f.policy)).toThrowError(
-    expect.objectContaining({ code: 'LYLFLOW_EVALUATION_INVALID' }),
+    expect.objectContaining({ code: 'LYLFLOW_EVALUATION_INCONCLUSIVE' }),
   )
   f.facts.comparisonCount = 0
   expect(decideEvaluation(f.facts, f.assessment, f.policy).kind).toBe(
@@ -178,6 +178,12 @@ test('parses legacy config with the versioned policy and exact resource defaults
     relatedPages: 4,
     referenceBytes: 1048576,
     referenceEntries: 1000,
+    maxToolCalls: 16,
+    maxCheckRounds: 8,
+    activeEvidenceBytes: 262144,
+    toolResultBytes: 65536,
+    maxVerificationRuns: 2,
+    verificationEnabled: false,
   })
   expect(
     ConfigSchema.parse({ ...legacy, evaluation: { infraRetries: 0 } })

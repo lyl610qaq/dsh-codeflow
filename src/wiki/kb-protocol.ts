@@ -4,6 +4,7 @@ import {
   DimensionKey,
   DimensionResult,
   EvaluationDecision,
+  InvestigationState,
 } from '../evaluation/types.ts'
 import type { EvaluationReport } from '../evaluation/types.ts'
 /** Compact, immutable scores for one evaluated candidate; no candidate or raw trace body. */
@@ -39,14 +40,21 @@ export const EvaluationRetry = z.object({
   nextAt: z.number(),
   errorCode: z.string(),
 })
+/** Candidate investigation status never replaces the published page's quality result. */
+export const EvaluationInvestigation = InvestigationState.pick({
+  runId: true,
+  status: true,
+  stopReason: true,
+  usage: true,
+})
+  .partial({ usage: true })
+  .extend({ candidateId: z.string() })
 /**
  * Project only report fields used in existing page and task detail views.
  * @param report Persisted report for the selected project.
  * @returns Seven dimensions and the persisted admission decision.
  */
-export function evaluationSummary(
-  report: EvaluationReport,
-): EvaluationSummary {
+export function evaluationSummary(report: EvaluationReport): EvaluationSummary {
   return {
     reportId: report.reportId,
     pageId: report.pageId,

@@ -16,11 +16,13 @@ import {
   evaluationSummary,
   KnowledgeSummary,
   EvaluationRetry,
+  EvaluationInvestigation,
 } from './kb-protocol.ts'
 import type { PageEvaluation, EvaluationSummary } from './kb-protocol.ts'
 import type { EvaluationStore } from '../evaluation/store.ts'
 import { evaluationRevisionStatus } from '../evaluation/eligibility.ts'
 import { queueEvaluatedResolution } from '../evaluation/conflicts.ts'
+import { redactEvidenceText } from '../evaluation/evidence-tools.ts'
 import { WebhookAdmission } from '../github/webhook.ts'
 import { LylflowError } from '../error.ts'
 import { digest } from '../ids.ts'
@@ -161,6 +163,125 @@ export function createKbApi(options: {
             )
           const repo = repository.repoId
           const layout = await catalog.resolve(repo)
+          if (
+            req.method === 'GET' &&
+            (path === '/evaluations/investigation' ||
+              path === '/evaluations/checks')
+          ) {
+            const runId = q.get('runId') ?? ''
+            const kind = path.endsWith('/checks') ? 'checks' : 'observations'
+            let after = ''
+            const rawCursor = q.get('cursor')
+            if (rawCursor) {
+              if (rawCursor.length > 2048)
+                throw new LylflowError(
+                  'INPUT',
+                  'Investigation cursor exceeds its limit',
+                )
+              const cursor = z
+                .object({
+                  version: z.literal(1),
+                  repo: z.string(),
+                  runId: z.string(),
+                  kind: z.enum(['checks', 'observations']),
+                  after: z.string(),
+                })
+                .parse(
+                  JSON.parse(
+                    Buffer.from(rawCursor, 'base64url').toString('utf8'),
+                  ),
+                )
+              if (
+                cursor.repo !== repo ||
+                cursor.runId !== runId ||
+                cursor.kind !== kind
+              )
+                throw new LylflowError(
+                  'INPUT',
+                  'Investigation cursor belongs to another project, run or evidence list',
+                )
+              after = cursor.after
+            }
+            const evaluations = options.evaluations
+            const state = evaluations?.investigation(repo, runId)
+            if (!evaluations || !state || state.runId !== runId)
+              throw new LylflowError(
+                'NOT_FOUND',
+                'Investigation is unavailable in this project',
+              )
+            const limit = Math.min(config.limits.pageRows, 1000)
+            const page =
+              kind === 'checks'
+                ? evaluations.checks(repo, runId, after, limit)
+                : evaluations.observations(repo, runId, after, limit)
+            const items = []
+            let last = after
+            const base = {
+              ok: true,
+              kbId: kb,
+              runId,
+              ...(kind === 'observations' ? { state } : {}),
+            }
+            let bytes = Buffer.byteLength(JSON.stringify(base)) + 2300
+            if (bytes > config.limits.pageBytes)
+              throw new LylflowError(
+                'LIMIT',
+                'Investigation state exceeds the response page budget',
+              )
+            for (const raw of page.items) {
+              let item
+              let id
+              if ('excerpt' in raw) {
+                if (raw.repoId !== repo)
+                  throw new LylflowError(
+                    'EVALUATION_STORAGE',
+                    'Observation belongs to another project',
+                  )
+                const { contentRef: _contentRef, ...observation } = raw
+                item = {
+                  ...observation,
+                  excerpt: redactEvidenceText(observation.excerpt),
+                }
+                id = raw.checkId
+              } else {
+                if (raw.runId !== runId)
+                  throw new LylflowError(
+                    'EVALUATION_STORAGE',
+                    'Check belongs to another investigation',
+                  )
+                item = raw
+                id = raw.request.checkId
+              }
+              const size = Buffer.byteLength(JSON.stringify(item)) + 1
+              if (bytes + size > config.limits.pageBytes) {
+                if (!items.length)
+                  throw new LylflowError(
+                    'LIMIT',
+                    'Investigation exceeds the response page budget',
+                  )
+                break
+              }
+              items.push(item)
+              bytes += size
+              last = id
+            }
+            const hasMore =
+              items.length < page.items.length || page.nextCursor !== undefined
+            const nextCursor =
+              hasMore && last !== after
+                ? Buffer.from(
+                    JSON.stringify({
+                      version: 1,
+                      repo,
+                      runId,
+                      kind,
+                      after: last,
+                    }),
+                  ).toString('base64url')
+                : undefined
+            send(200, { ...base, items, nextCursor })
+            return
+          }
           if (req.method === 'GET' && path === '/evaluations/report') {
             const report = options.evaluations?.report(
               repo,
@@ -742,6 +863,15 @@ export function createKbApi(options: {
                 evaluationRetry: EvaluationRetry.safeParse(
                   task.evidence.evaluationRetry,
                 ).data,
+                evaluationInvestigation:
+                  store.get(
+                    'evaluation-task-investigations:' + repo,
+                    task.id,
+                    EvaluationInvestigation,
+                  ) ??
+                  EvaluationInvestigation.safeParse(
+                    task.evidence.evaluationInvestigation,
+                  ).data,
               })),
               feedback: [],
               nextCursor: rows.at(-1)?.id,

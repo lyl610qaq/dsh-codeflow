@@ -8,9 +8,10 @@ import type { Wiki } from '../wiki/provider.ts'
 import { WikiIndex } from '../wiki/vector-index.ts'
 import type { EvaluationStore } from './store.ts'
 import type { JudgePort } from './judge.ts'
-import { Candidate, EvaluationInput } from './types.ts'
+import { Candidate } from './types.ts'
 import type { AdmissionToken } from './admission.ts'
 import { EvaluationService } from './service.ts'
+import { createTaskEvidenceTools } from './evidence-tools.ts'
 import { buildEvaluationInput } from './input.ts'
 import { stableDigest } from './rules.ts'
 import { digest } from '../ids.ts'
@@ -28,6 +29,7 @@ export interface SnapshotEvaluation {
   index: WikiIndex
   evaluations: EvaluationStore
   judge: JudgePort
+  commandPort?: import('../verify.ts').CommandPort
 }
 
 const PageOverride = z.object({
@@ -141,6 +143,7 @@ export async function prepareSnapshotEvaluation(
   signal: AbortSignal,
 ) {
   const { task, config, wiki, index, evaluations, judge } = deps
+  task.evidence.importCommit = input.commit
   if (!wiki.admission || !input.manifestSource)
     throw new LylflowError(
       'EVALUATION_ADMISSION',
@@ -240,44 +243,58 @@ export async function prepareSnapshotEvaluation(
       evaluations.saveCandidate(candidate)
     }
     try {
-      let evidence = evaluations.readChunked(
+      const evidence = await buildEvaluationInput(
+        candidate,
+        {
+          task: {
+            ...task,
+            evidence: { ...task.evidence, importCommit: input.commit },
+          },
+          wiki,
+          index: evidenceIndex,
+          store: evaluations,
+          config,
+          async readSource(ref) {
+            const source = fixedSources.find(
+              (source) => source.locator === ref.locator,
+            )
+            if (!source)
+              throw new LylflowError(
+                'EVALUATION_SOURCE',
+                'Source is not in the fixed generation',
+              )
+            return source.body
+          },
+        },
+        signal,
+      )
+      evaluations.writeChunked(
         'evaluation-frozen-inputs:' + task.target.repoId,
         candidateId,
-        EvaluationInput,
+        evidence,
       )
-      if (!evidence) {
-        evidence = await buildEvaluationInput(
-          candidate,
-          {
+      const report = await new EvaluationService(
+        evaluations,
+        config.evaluation,
+        judge,
+        (input) =>
+          createTaskEvidenceTools(input, {
             task,
             wiki,
             index: evidenceIndex,
             store: evaluations,
             config,
-            async readSource(ref) {
-              const source = fixedSources.find(
-                (source) => source.locator === ref.locator,
-              )
-              if (!source)
-                throw new LylflowError(
-                  'EVALUATION_SOURCE',
-                  'Source is not in the fixed generation',
-                )
-              return source.body
-            },
-          },
-          signal,
-        )
-        evaluations.writeChunked(
-          'evaluation-frozen-inputs:' + task.target.repoId,
-          candidateId,
-          evidence,
-        )
-      }
-      const report = await new EvaluationService(
-        evaluations,
-        config.evaluation,
-        judge,
+            commandPort: deps.commandPort,
+          }),
+        (state) => {
+          task.evidence.evaluationInvestigation = {
+            candidateId,
+            runId: state.runId,
+            status: state.status,
+            stopReason: state.stopReason,
+            usage: state.usage,
+          }
+        },
       ).evaluate(evidence, signal)
       if (report.decision.kind === 'rejected') {
         const result: KnowledgeResult = {
@@ -303,11 +320,23 @@ export async function prepareSnapshotEvaluation(
       }
       admissions.set(page.pageId, {
         candidate,
-        token: wiki.admission.authorize(candidate, report.reportId),
+        token: await wiki.admission.authorize(
+          candidate,
+          report.reportId,
+          signal,
+        ),
       })
       delete task.evidence.evaluationRetry
     } catch (error) {
       signal.throwIfAborted()
+      if (
+        error instanceof LylflowError &&
+        [
+          'LYLFLOW_EVALUATION_INCONCLUSIVE',
+          'LYLFLOW_EVALUATION_INPUT_LIMIT',
+        ].includes(error.code)
+      )
+        throw error
       const prior = z
         .object({ candidateId: z.string(), attempts: z.number() })
         .safeParse(task.evidence.evaluationRetry).data
