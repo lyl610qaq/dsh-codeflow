@@ -13,3 +13,5 @@ Task rows also show the current investigation separately from a quality decision
 The Git whitespace exception applies only to patch files: unified-diff context represents an empty source line as one space. Ordinary source retains the default whitespace checks.
 
 Queue rows honor the Host retryability flag; legacy hosts retain the upstream action fallback. The Host supplies project-wide counts independently of the current task page.
+
+Automatic queue refresh rereads the pages the user has opened, including empty project-filtered pages, and replaces task records by identity without discarding later pages. Project changes and panel disposal cancel the refresh; late pagination from a previous project is ignored. An empty filtered page with a continuation cursor keeps the load-more control without declaring the queue empty.

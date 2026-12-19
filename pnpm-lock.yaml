@@ -182,7 +182,7 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
-  '@weibaohui/dsh-kb@0.7.19': 14448cb2706e90fe79a4409741a1576a760f489f9fc21982cccd8100df01ca3a
+  '@weibaohui/dsh-kb@0.7.19': 29537a4ade240af929146a92ac1eed0cd99563c6054eb600f5da9f5eb3546c42
 
 importers:
 
@@ -190,7 +190,7 @@ importers:
     dependencies:
       '@weibaohui/dsh-kb':
         specifier: 0.7.19
-        version: 0.7.19(patch_hash=14448cb2706e90fe79a4409741a1576a760f489f9fc21982cccd8100df01ca3a)
+        version: 0.7.19(patch_hash=29537a4ade240af929146a92ac1eed0cd99563c6054eb600f5da9f5eb3546c42)
       yaml:
         specifier: 2.8.2
         version: 2.8.2
@@ -1121,7 +1121,7 @@ snapshots:
       convert-source-map: 2.0.0
       tinyrainbow: 3.2.0
 
-  '@weibaohui/dsh-kb@0.7.19(patch_hash=14448cb2706e90fe79a4409741a1576a760f489f9fc21982cccd8100df01ca3a)': {}
+  '@weibaohui/dsh-kb@0.7.19(patch_hash=29537a4ade240af929146a92ac1eed0cd99563c6054eb600f5da9f5eb3546c42)': {}
 
   agent-base@7.1.4: {}
 

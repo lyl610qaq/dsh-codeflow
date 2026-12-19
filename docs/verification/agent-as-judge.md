@@ -1,8 +1,18 @@
 # Agent as a Judge verification
 
-## Active investigation revision — automated validation complete, rendered inspection pending
+## Active investigation revision — functional and rendered validation
 
-The 2026-12-12 validation of `codex/active-agent-judge` used Node `24.22.3`, pnpm `12.23.0`, the adjacent DSH `0.2.3-alpha.4` checkout and Cordis `4.2.0-alpha.3`. SQLite schema v5 retains version-specific predecessor backups; active reports use schemaVersion 2 while historical reports remain readable. Automated integration validation passed; rendered Web inspection remains incomplete. The frozen-evidence results below remain separate from active-investigation evidence.
+### Rendered acceptance and queue corrections on 2026-12-19
+
+The isolated preview on port 64414 was inspected after Host login. Accepted, quality-rejected and budget-inconclusive fixture tasks were inspected across the acceptance session: seven dimensions, missing measurements, claims, checks, observation excerpts, token counts, stop reasons, report expansion, evidence pagination, refresh and project switching. Desktop inspection used 1365×900; the earlier 390×844 inspection showed wrapped long evidence and equal 390-pixel client/scroll widths. The final dark-theme investigation view displayed the source excerpt and metadata; appearance was restored to follow-system and the viewport override was cleared. These deterministic fixtures establish presentation and workflow behavior, not real-model scoring accuracy.
+
+Inspection found that periodic queue refresh replaced all loaded tasks with the first page. It also displayed an empty-queue message on an empty project-filtered page even when a continuation cursor existed. The dependency patch now refreshes every opened page, deduplicates by task identity, cancels refresh on scope disposal and ignores late pagination after project switching. Empty pages with continuation no longer declare the queue empty. The new regression failed before each correction and passed afterward; existing Host-to-client queue tests remain intact in their original file.
+
+`pnpm exec vitest run tests/kb-queue-pagination.spec.ts tests/kb-queue-client.spec.ts tests/evaluation-client.spec.ts tests/kb-client.spec.ts` exited 0: four files and 12 tests passed. `pnpm run build`, `pnpm run typecheck`, `pnpm run check:kb-client` and `git diff --check` also exited 0. The built source and generated dependency/client bundles match. Git records delivery of the correction; installation in the live Issue-watch profile remains a separate operation.
+
+During rebuild and hot reload, the assembled preview temporarily returned HTTP 404 for investigation detail and logged a duplicate locale registration. A complete preview restart and fresh browser tab restored detail reads without changing the stored fixture evidence. Normal startup and rendered checks passed afterward; reliable development hot reload is not established by this acceptance. The real-model annotated evaluation remains outstanding.
+
+The 2026-12-12 validation of `codex/active-agent-judge` used Node `24.22.3`, pnpm `12.23.0`, the adjacent DSH `0.2.3-alpha.4` checkout and Cordis `4.2.0-alpha.3`. SQLite schema v5 retains version-specific predecessor backups; active reports use schemaVersion 2 while historical reports remain readable. Automated integration validation passed then; rendered inspection was completed in the subsequent acceptance recorded above. The frozen-evidence results below remain separate from active-investigation evidence.
 
 The active controller persists claims, started/finished checks, immutable observations and cumulative candidate/policy budgets. Evidence tools use Host-issued grants for fixed commits, immutable raw, same-project Wiki and historical process facts; optional configured verification runs in an isolated fixed-commit checkout. Missing required evidence and exhausted budgets remain inconclusive, distinct from an evidence-backed quality rejection or an infrastructure failure. Final integration results are recorded separately when available.
 
