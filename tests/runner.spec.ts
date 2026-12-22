@@ -3,8 +3,70 @@ import { SqliteStore } from '../src/sqlite-store.ts'
 import { createIntake } from '../src/intake.ts'
 import { createRunner } from '../src/runner.ts'
 import { LylflowError } from '../src/error.ts'
+import { GitHubFailure, GitHubRateLimit } from '../src/github/api.ts'
 import { Task } from '../src/store.ts'
 import example from '../config.example.json'
+test('PR polling survives consecutive network failures and clears stale errors on recovery', async () => {
+  const store = new SqliteStore(':memory:')
+  const task = Task.parse({
+    id: 'merge-task',
+    target: example.repositories[0],
+    input: {
+      sourceProjectId: 'x',
+      externalRequirementId: '1',
+      revision: '1',
+      deliveryKey: '1',
+      title: 'test',
+      body: '',
+      sourceUrl: 'https://example.invalid',
+    },
+    state: 'awaiting_merge',
+    revision: 0,
+    attempts: 0,
+    nextAt: 0,
+    evidence: { prNumber: 3 },
+  })
+  store.save(task)
+  let calls = 0
+  const retryAt = Date.now() + 600000
+  const runner = createRunner(
+    store,
+    {
+      async awaiting_merge() {
+        if (++calls === 1)
+          throw new LylflowError('GITHUB_NETWORK', 'unreachable')
+        if (calls === 2) throw new GitHubFailure(503)
+        if (calls === 3) throw new GitHubRateLimit(retryAt)
+        if (calls === 4) return { kind: 'waiting' }
+        throw new LylflowError('PR_IDENTITY', 'mismatch')
+      },
+    },
+    { maxStages: 1, pollMs: 60000, repairLimit: 0, mergeMaxBackoffMs: 120000 },
+  )
+  try {
+    for (let i = 1; i <= 5; i++) {
+      store.save({ ...store.task(task.id)!, nextAt: 0 })
+      const before = Date.now()
+      runner.wake()
+      await runner.idle()
+      const current = store.task(task.id)!
+      if (i <= 3) {
+        expect(current.state).toBe('awaiting_merge')
+        expect(current.error).toBeTruthy()
+        if (i === 3) expect(current.nextAt).toBe(retryAt)
+        expect(current.nextAt).toBeGreaterThanOrEqual(
+          before + Math.min(i, 2) * 60000,
+        )
+      } else if (i === 4) {
+        expect(current.error).toBeUndefined()
+        expect(current.attempts).toBe(0)
+      } else expect(current.state).toBe('blocked')
+    }
+  } finally {
+    await runner.close()
+    store.close()
+  }
+})
 test('Judge infrastructure retries are bounded independently of implementation repairLimit', async () => {
   const store = new SqliteStore(':memory:')
   const task = Task.parse({

@@ -30,13 +30,14 @@ export class GitHubApi {
     etag?: string,
   ): Promise<GitHubResponse> {
     const url = this.url(path)
+    const token = await untilAborted(this.token(), signal)
     let response: Response
     try {
       response = await fetch(url, {
         signal,
         redirect: 'manual',
         headers: {
-          Authorization: 'Bearer ' + (await untilAborted(this.token(), signal)),
+          Authorization: 'Bearer ' + token,
           Accept: 'application/vnd.github+json',
           'X-GitHub-Api-Version': '2022-11-28',
           ...(etag ? { 'If-None-Match': etag } : {}),
@@ -119,6 +120,16 @@ export class GitHubApi {
   ): Promise<unknown> {
     if (!path.startsWith('/') || path.startsWith('//'))
       throw new LylflowError('GITHUB_PATH', 'Invalid GitHub API path')
+    if (method === 'GET') {
+      const result = await this.get(path, signal)
+      if (result.status === 429) throw new GitHubRateLimit(result.retryAt)
+      if (result.status !== 200)
+        throw new LylflowError(
+          'GITHUB_RESPONSE',
+          'Expected a GitHub response body',
+        )
+      return result.value
+    }
     const response = await fetch(this.base.replace(/\/$/, '') + path, {
       method,
       signal,
@@ -132,6 +143,12 @@ export class GitHubApi {
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     })
     return boundedJson(response, this.maxBytes)
+  }
+}
+/** GitHub's earliest permitted retry time, in epoch milliseconds. */
+export class GitHubRateLimit extends LylflowError {
+  constructor(readonly retryAt: number) {
+    super('GITHUB_RATE_LIMIT', 'GitHub rate limit reached; waiting for reset')
   }
 }
 /** HTTP failures retain status for retry and configuration recovery decisions. */

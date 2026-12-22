@@ -3,6 +3,7 @@ import type { Task, State } from './store.ts'
 import type { SqliteStore } from './sqlite-store.ts'
 import { z } from 'zod'
 import { LylflowError } from './error.ts'
+import { GitHubFailure, GitHubRateLimit } from './github/api.ts'
 export type Outcome =
   | { kind: 'advance'; evidence?: Record<string, unknown> }
   | { kind: 'waiting' }
@@ -29,6 +30,7 @@ export function createRunner(
     pollMs: number
     repairLimit: number
     evaluationRetries?: number
+    mergeMaxBackoffMs?: number
   },
   background?: { runNext(signal: AbortSignal): Promise<boolean> },
 ) {
@@ -58,6 +60,12 @@ export function createRunner(
       const outcome = await stage(task, signal)
       signal.throwIfAborted()
       const base = { ...task, revision: task.revision + 1 }
+      if (task.state === 'awaiting_merge') {
+        delete base.error
+        delete base.resumeAt
+        delete base.evidence.mergePollFailures
+        base.attempts = 0
+      }
       switch (outcome.kind) {
         case 'advance':
           store.save(
@@ -116,11 +124,59 @@ export function createRunner(
           store.task(task.id)?.revision !== task.revision
         )
           return
-          if (error instanceof LylflowError && ['LYLFLOW_EVALUATION_INCONCLUSIVE', 'LYLFLOW_EVALUATION_INPUT_LIMIT'].includes(error.code)) {
-            store.save({ ...task, revision: task.revision + 1, state: 'blocked', resumeAt: 'writing_wiki', error: error.message }, task.revision)
-            return
-          }
-          if (
+        if (
+          task.state === 'awaiting_merge' &&
+          error instanceof LylflowError &&
+          (error.code === 'LYLFLOW_GITHUB_NETWORK' ||
+            error instanceof GitHubRateLimit ||
+            (error instanceof GitHubFailure && error.status >= 500))
+        ) {
+          const failures =
+            z
+              .number()
+              .int()
+              .nonnegative()
+              .default(0)
+              .parse(task.evidence.mergePollFailures) + 1
+          const delay = Math.min(
+            limits.mergeMaxBackoffMs ?? limits.pollMs,
+            limits.pollMs * 2 ** (failures - 1),
+          )
+          store.save(
+            {
+              ...task,
+              revision: task.revision + 1,
+              evidence: { ...task.evidence, mergePollFailures: failures },
+              error: error.message,
+              nextAt: Math.max(
+                Date.now() + delay,
+                error instanceof GitHubRateLimit ? error.retryAt : 0,
+              ),
+            },
+            task.revision,
+          )
+          return
+        }
+        if (
+          error instanceof LylflowError &&
+          [
+            'LYLFLOW_EVALUATION_INCONCLUSIVE',
+            'LYLFLOW_EVALUATION_INPUT_LIMIT',
+          ].includes(error.code)
+        ) {
+          store.save(
+            {
+              ...task,
+              revision: task.revision + 1,
+              state: 'blocked',
+              resumeAt: 'writing_wiki',
+              error: error.message,
+            },
+            task.revision,
+          )
+          return
+        }
+        if (
           error instanceof LylflowError &&
           error.code === 'LYLFLOW_EVALUATION_RETRY'
         ) {

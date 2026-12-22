@@ -40,6 +40,7 @@ pnpm dsh plugin --profile web add C:/Users/13211/Desktop/myproject/dsh-plugin/ly
 - `operatorSessionIds` 限定管理命令所在 Session，部署方负责 Session 的访问权限；该字段不是 HTTP 身份凭据。
 - `webhook.secretRef`、`github.credentialRef`、`embedding.credentialRef` 引用 DSH credentials，启动时验证存在。示例只含引用名，不要写入令牌。嵌入 URL、model、dimensions 须匹配真实提供方。
 - `github.sourceIds` 声明 GitHub Issue 适配器实例。默认给 Issue 加 `dsh:implement` 标签登记需求。合并事件仅唤醒查询，最终核对权威 PR 状态和已验证 head SHA。
+- 在 `awaiting_merge` 阶段，GitHub 连接失败、限流或服务端 5xx 会延后轮询，间隔从 `limits.pollMs` 逐次翻倍，受 `github.issueWatch.maxBackoffMs` 限制，并遵守 GitHub 指定的更晚重试时间。连接恢复后清除临时错误。身份、提交或权限校验失败仍按原有失败处理策略阻塞。升级前已阻塞的任务需从蒸馏队列重试。
 - `wikiWeb` 缺省关闭。管理界面须显式配置 `access: local-owner`、`singleOwner: true`，Host 绑定 loopback，请求通过 DSH 连接认证。远程、多用户、代理访问不支持，`host-owner` 加载时拒绝。
 - `exclusiveWiki: true` 表示 Wiki 由本插件独占写入。默认 `false` 为外部编辑模式：已有页生成候选，操作者在外部保存选定全文后确认摘要，不自动覆盖外部修改。
 - `limits`、`wikiLimits`、`webhook` 控制请求、正文、分页、扫描、写队列、历史与上下文预算。需求、初始化、上传、反馈、迁移、索引共用 `maxStages`；单 Host 独占两个数据根目录。

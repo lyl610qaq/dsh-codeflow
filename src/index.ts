@@ -295,7 +295,11 @@ export async function apply(ctx: Context, input: PluginConfig) {
     createStages(ctx, config, store, api, wiki, index, () =>
       credential(config.github.credentialRef),
     ),
-    { ...config.limits, evaluationRetries: config.evaluation.infraRetries },
+    {
+      ...config.limits,
+      evaluationRetries: config.evaluation.infraRetries,
+      mergeMaxBackoffMs: config.github.issueWatch.maxBackoffMs,
+    },
     {
       async runNext(signal) {
         return (
