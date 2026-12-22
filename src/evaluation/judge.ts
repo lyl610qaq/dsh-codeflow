@@ -21,6 +21,7 @@ import {
 import type { EvidenceObservation } from './types.ts'
 import type { EvaluationInput, JudgeIdentity } from './types.ts'
 import { buildJudgePrompt } from './rubric.ts'
+import { initialCitationIds, isCitable, judgeObservation } from './citations.ts'
 
 /** An assessment implementation owns cancellation and releases its Session before settling. */
 export interface JudgePort {
@@ -35,6 +36,8 @@ export interface JudgePort {
 /** Host functions available exclusively to the isolated investigating Judge. */
 export interface JudgeRuntime {
   runId: string
+  /** Remaining Host reservations across all attempts of this candidate and policy. */
+  remainingBudget?(): { calls: number; rounds: number; evidenceBytes: number }
   plan(claims: ClaimCheck[]): void
   executeRound(
     requests: CheckRequest[],
@@ -92,16 +95,8 @@ export function validateJudgeAssessment(
       'Judge claim IDs must be unique',
     )
   const known = new Set([
-    input.candidate.candidateId,
-    ...input.sources.map((source) => source.ref.id),
-    ...input.related.map((page) => page.pageId),
-    ...input.toolTraceIds,
-    ...input.retrievalIds,
-    ...input.evidenceRecords.map((record) => record.id),
-    ...(input.previous ? [input.previous.pageId] : []),
-    ...observations
-      .filter((item) => item.status === 'available' && item.complete)
-      .map((item) => item.evidenceId),
+    ...initialCitationIds(input),
+    ...observations.filter(isCitable).map((item) => item.evidenceId),
   ])
   const references = [
     ...Object.values(assessment.dimensions).flatMap(
@@ -118,7 +113,7 @@ export function validateJudgeAssessment(
   if (references.some((id) => !known.has(id)))
     throw new LylflowError(
       'EVALUATION_INVALID',
-      'Judge references evidence outside this input',
+      'Judge cited unknown, incomplete or unavailable evidence',
     )
   return assessment
 }
@@ -376,6 +371,7 @@ export function createJudge(
                     return JSON.stringify({
                       runId: runtime.runId,
                       status: 'planned',
+                      remainingBudget: runtime.remainingBudget?.(),
                     })
                   } catch (error) {
                     stop.abort(error)
@@ -390,7 +386,7 @@ export function createJudge(
               defineTool({
                 name: 'judge_check',
                 description:
-                  'Execute a nonempty round of scoped evidence checks. Choose subsequent checks from observed evidence. Uses Host-issued handles only; calls and failures consume shared budgets.',
+                  'Run a nonempty round of scoped checks. Omit query except for search_wiki. Only citable=true results expose an evidenceId. Use contentRef for paging. Each request consumes one call, including failures.',
                 parameters: {
                   requests: {
                     type: 'array',
@@ -404,12 +400,20 @@ export function createJudge(
                 },
                 async execute(args, exec) {
                   try {
-                    return JSON.stringify(
-                      await runtime.executeRound(
-                        CheckRequest.array().parse(args.requests),
-                        exec.signal,
-                      ),
+                    const requests = CheckRequest.array().parse(args.requests)
+                    const observations = await runtime.executeRound(
+                      requests,
+                      exec.signal,
                     )
+                    return JSON.stringify({
+                      remainingBudget: runtime.remainingBudget?.(),
+                      guidance: requests.some(
+                        (r) => r.query && r.kind !== 'search_wiki',
+                      )
+                        ? 'For non-search reads omit query and retry the original handle with a new checkId.'
+                        : undefined,
+                      observations: observations.map(judgeObservation),
+                    })
                   } catch (error) {
                     stop.abort(error)
                     throw error

@@ -1,5 +1,6 @@
 /** Host-owned investigation reservations, immutable observations and evidence completion. */
 import { randomUUID } from 'node:crypto'
+import { isCitable } from './citations.ts'
 import { z } from 'zod'
 import { LylflowError } from '../error.ts'
 import { evaluationFingerprint, stableDigest } from './rules.ts'
@@ -441,18 +442,11 @@ export class InvestigationController {
       )
     const observations = this.observations(runId)
     const valid = new Set(
-      observations
-        .filter((item) => item.status === 'available' && item.complete)
-        .map((item) => item.evidenceId),
+      observations.filter(isCitable).map((item) => item.evidenceId),
     )
     const refuting = new Set(
       observations
-        .filter(
-          (item) =>
-            item.status === 'available' &&
-            item.complete &&
-            item.kind !== 'search_wiki',
-        )
+        .filter((item) => isCitable(item) && item.kind !== 'search_wiki')
         .map((item) => item.evidenceId),
     )
     if (!valid.size) return this.stop(runId, 'evidence_unavailable')

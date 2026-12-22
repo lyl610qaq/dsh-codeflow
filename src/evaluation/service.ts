@@ -1,4 +1,5 @@
 /** Host-computed facts, immutable Judge reports and bounded assessment execution. */
+import { initialCitationIds } from './citations.ts'
 import { z } from 'zod'
 import { digest } from '../ids.ts'
 import { LylflowError } from '../error.ts'
@@ -285,6 +286,17 @@ export class EvaluationService {
           { ...input, runId: investigation.runId },
           {
             runId: investigation.runId,
+            remainingBudget: () => {
+              const { usage } = controller.state(investigation.runId)
+              return {
+                calls: Math.max(0, this.policy.maxToolCalls - usage.calls),
+                rounds: Math.max(0, this.policy.maxCheckRounds - usage.rounds),
+                evidenceBytes: Math.max(
+                  0,
+                  this.policy.activeEvidenceBytes - usage.evidenceBytes,
+                ),
+              }
+            },
             plan: (claims) => {
               controller.plan(investigation.runId, claims)
               notify()
@@ -350,14 +362,7 @@ export class EvaluationService {
           excerpt: '',
           contentRef: undefined,
         })),
-        initialEvidenceIds: [
-          input.candidate.candidateId,
-          ...input.sources.map((source) => source.ref.id),
-          ...input.related.map((page) => page.pageId),
-          ...(input.previous ? [input.previous.pageId] : []),
-          ...input.toolTraceIds,
-          ...input.retrievalIds,
-        ],
+        initialEvidenceIds: initialCitationIds(input),
         comparisonComplete: comparisonScopes.some(
           (scope) => scope.emptyProject || scope.pageIds.length > 0,
         ),

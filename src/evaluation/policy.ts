@@ -1,5 +1,6 @@
 /** Deployment policy and independent content admission thresholds. */
 import { z } from 'zod'
+import { isCitable } from './citations.ts'
 import { LylflowError } from '../error.ts'
 import { EvaluationDecision, JudgeAssessment, RuleFacts } from './types.ts'
 
@@ -71,12 +72,7 @@ export function decideEvaluation(
   const coverage = facts.coverage
   const refutingIds = new Set(
     coverage?.evidence
-      .filter(
-        (item) =>
-          item.status === 'available' &&
-          item.complete &&
-          item.kind !== 'search_wiki',
-      )
+      .filter((item) => isCitable(item) && item.kind !== 'search_wiki')
       .map((item) => item.evidenceId),
   )
   const refutationSupported = (ids: string[]) =>
@@ -84,7 +80,7 @@ export function decideEvaluation(
   if (coverage) {
     const activeIds = new Set(
       coverage.evidence
-        .filter((item) => item.status === 'available' && item.complete)
+        .filter(isCitable)
         .map((item) => item.evidenceId),
     )
     const validIds = new Set([...activeIds, ...coverage.initialEvidenceIds])
