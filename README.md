@@ -146,6 +146,8 @@ submit 接收 `sourceProjectId`、`externalRequirementId`、`revision`、`delive
 
 ## Progressive project Wiki and Issue watch
 
+GitHub 零轮询方案仍在设计阶段，见[事件驱动设计](docs/superpowers/specs/2026-12-22-github-webhooks-design.md)和[实现计划](docs/superpowers/plans/2026-12-22-github-webhooks.md)。当前版本仍按下述配置运行。
+
 For repositories with `knowledgeManifest`, initialization and periodic refresh publish the pinned source snapshot. Each verified merge gets a separate Judge decision on `changes/<task-id>` using the requirement and merged file evidence, including files outside the manifest. A successful merge task waits for indexing of its admitted change page. The project snapshot follows the configured refresh interval and can still describe an earlier commit. Planning and implementation receive the pinned overview plus separately ranked change excerpts under the vector context budget. Only change revisions with a matching admission report are eligible. Snapshot evaluation counts infrastructure failures per candidate across retries, even when earlier pages are replayed.
 
 See [agent-scope setup](docs/agent-scope.md) for the Java repository example. A configured `knowledgeManifest` builds a pinned overview, module pages and source evidence; child tasks use the logged `lylflow_wiki_read` tool. `github.issueWatch.enabled` enables resumable labelled-Issue polling; inspect `/lylflow watch-status <projectId>` for scan health. Existing webhook signatures and independent Host checks remain required. Offline metrics accept independently annotated observations through `scripts/evaluate-wiki.ts`; they do not establish source truth by themselves.
