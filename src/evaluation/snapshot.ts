@@ -159,6 +159,15 @@ export async function prepareSnapshotEvaluation(
   )
   const admissions: SnapshotAdmissions = new Map()
   const results: KnowledgeResult[] = []
+  const failures = z
+    .record(z.string(), z.number().int().positive())
+    .default({})
+    .parse(task.evidence.snapshotFailures)
+  const previousRetry = z
+    .object({ candidateId: z.string(), attempts: z.number().int().positive() })
+    .safeParse(task.evidence.evaluationRetry).data
+  if (previousRetry)
+    failures[previousRetry.candidateId] = previousRetry.attempts
   const evidenceIndex = new WikiIndex(
     index.store,
     { read: (id) => wiki.read(id, true) },
@@ -326,7 +335,9 @@ export async function prepareSnapshotEvaluation(
           signal,
         ),
       })
-      delete task.evidence.evaluationRetry
+      delete failures[candidateId]
+      if (previousRetry?.candidateId === candidateId)
+        delete task.evidence.evaluationRetry
     } catch (error) {
       signal.throwIfAborted()
       if (
@@ -337,12 +348,12 @@ export async function prepareSnapshotEvaluation(
         ].includes(error.code)
       )
         throw error
-      const prior = z
-        .object({ candidateId: z.string(), attempts: z.number() })
-        .safeParse(task.evidence.evaluationRetry).data
+      const attempts = (failures[candidateId] ?? 0) + 1
+      failures[candidateId] = attempts
+      task.evidence.snapshotFailures = failures
       task.evidence.evaluationRetry = {
         candidateId,
-        attempts: (prior?.candidateId === candidateId ? prior.attempts : 0) + 1,
+        attempts,
         nextAt: Date.now() + config.limits.pollMs,
         errorCode:
           error instanceof LylflowError
@@ -356,5 +367,7 @@ export async function prepareSnapshotEvaluation(
       )
     }
   }
+  delete task.evidence.snapshotFailures
+  delete task.evidence.evaluationRetry
   return { snapshotId, admissions, rejected: false, results }
 }

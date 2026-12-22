@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto'
 import { buildRetrievalSnapshot } from '../evaluation/retrieval.ts'
 import type { RetrievalSnapshot } from '../evaluation/retrieval.ts'
 import { canIndexRevision } from '../evaluation/eligibility.ts'
+import type { EvaluationAdmission } from '../evaluation/admission.ts'
 function norm(vector: number[]) {
   let value = 0
   for (const item of vector) value = Math.hypot(value, item)
@@ -79,10 +80,13 @@ export class WikiIndex {
     token: string,
     signal: AbortSignal,
     visit: (item: Vector) => boolean | Promise<boolean>,
+    admittedChanges?: EvaluationAdmission,
   ): Promise<string | null> {
     const digest = createHash('sha256').update(JSON.stringify({ repo, model }))
-    let cursor = ''
-    for (;;) {
+    const prefix = admittedChanges ? 'projects/repo-' + repo + '/changes/' : ''
+    if (admittedChanges) digest.update(prefix)
+    let cursor = prefix
+    scan: for (;;) {
       signal.throwIfAborted()
       if (this.store.changeToken() !== token || this.provider.model !== model)
         return null
@@ -94,9 +98,19 @@ export class WikiIndex {
       )
       if (!rows.length) break
       for (const row of rows) {
+        if (!row.id.startsWith(prefix)) break scan
         cursor = row.id
         const item = Vector.parse(row.value)
         if (item.id !== row.id || !this.eligible(repo, item, model)) continue
+        if (admittedChanges) {
+          const report = admittedChanges.currentReport(
+            repo,
+            item.id,
+            item.digest,
+            item.generation,
+          )
+          if (!report || report.decision.kind === 'rejected') continue
+        }
         digest.update(
           JSON.stringify([item.id, item.digest, item.generation, item.model]),
         )
@@ -220,7 +234,7 @@ export class WikiIndex {
    * @param repo Owning project.
    * @param query Actual query text sent to the embedding provider.
    * @param signal Cancels embedding and paged scanning.
-   * @param context Optional task baseline and retrieval purpose; absent means unknown baseline and requirement retrieval.
+   * @param context Optional baseline and purpose. Supplying admittedChanges restricts ranking and corpus identity to reviewed change revisions.
    * @returns Injectable pages and their immutable evaluation evidence; no second query is made.
    */
   async searchWithSnapshot(
@@ -230,6 +244,7 @@ export class WikiIndex {
     context: {
       baselineSha?: string | null
       purpose?: RetrievalSnapshot['purpose']
+      admittedChanges?: EvaluationAdmission
     } = {},
   ): Promise<{ pages: WikiPage[]; snapshot: RetrievalSnapshot }> {
     const model = this.provider.model
@@ -291,6 +306,7 @@ export class WikiIndex {
         if (hits.length > this.limits.topK) hits.pop()
         return true
       },
+      context.admittedChanges,
     )
     if (corpusSnapshotDigest === null) return unavailable()
     const results: WikiPage[] = []

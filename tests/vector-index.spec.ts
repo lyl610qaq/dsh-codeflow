@@ -3,6 +3,9 @@ import { SqliteStore } from '../src/sqlite-store.ts'
 import { WikiIndex } from '../src/wiki/vector-index.ts'
 import { holdPageRevision } from '../src/evaluation/eligibility.ts'
 import { measureRetrieval } from '../src/evaluation/retrieval.ts'
+import { EvaluationAdmission } from '../src/evaluation/admission.ts'
+import { EvaluationStore } from '../src/evaluation/store.ts'
+import { EvaluationPolicy } from '../src/evaluation/policy.ts'
 
 function fixture(topK = 2) {
   const store = new SqliteStore(':memory:')
@@ -40,6 +43,37 @@ function fixture(topK = 2) {
     index: new WikiIndex(store, wiki, provider, limits),
   }
 }
+
+test('progressive change retrieval skips unreviewed versions and source pages', async () => {
+  const f = fixture()
+  try {
+    const policy = EvaluationPolicy.parse({})
+    const admission = new EvaluationAdmission(
+      new EvaluationStore(f.store, policy),
+      () => policy,
+    )
+    const id = 'projects/repo-44/changes/manual'
+    f.store.put('vectors:44', id, {
+      id,
+      digest: 'manual',
+      model: 'm1',
+      generation: 1,
+      vector: [1, 0],
+    })
+    const signal = new AbortController().signal
+    const result = await f.index.searchWithSnapshot('44', 'query', signal, {
+      admittedChanges: admission,
+    })
+    expect(result.snapshot.coverage.status).toBe('complete')
+    expect(result.snapshot.ranked).toEqual([])
+    expect(result.pages).toEqual([])
+    expect(result.snapshot.corpusSnapshotDigest).not.toBe(
+      (await f.index.currentCorpus('44', signal)).corpusSnapshotDigest,
+    )
+  } finally {
+    f.store.close()
+  }
+})
 
 test('corpus identity is independent of query, topK and actual returned pages', async () => {
   const f = fixture()

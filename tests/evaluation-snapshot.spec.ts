@@ -39,7 +39,18 @@ function gitPort(): CommandPort {
   }
 }
 
-test('progressive generation cannot publish a rejected page or bypass admission', async () => {
+test(
+  'progressive generation cannot publish a rejected page or bypass admission',
+  () => generation(false),
+  30000,
+)
+test(
+  'replaying accepted pages preserves the failed candidate retry count',
+  () => generation(true),
+  30000,
+)
+
+async function generation(retry: boolean) {
   const root = await mkdtemp(join(tmpdir(), 'judge-snapshot-')),
     records = new SqliteStore(':memory:')
   const config = ConfigSchema.parse({
@@ -166,6 +177,39 @@ test('progressive generation cannot publish a rejected page or bypass admission'
     },
   )
   try {
+    if (retry) {
+      records.save(task)
+      const failing: typeof judge = {
+        identity: judge.identity,
+        async assess(input, runtime, signal) {
+          if (input.candidate.pageId.includes('/components/'))
+            throw new Error('Second page service outage')
+          return judge.assess(input, runtime, signal)
+        },
+      }
+      for (let attempts = 1; attempts <= 3; attempts++) {
+        const restored = records.task(task.id)!
+        await expect(
+          prepareSnapshotEvaluation(
+            input,
+            pages,
+            {
+              task: restored,
+              config,
+              wiki,
+              index,
+              evaluations,
+              judge: failing,
+              commandPort,
+            },
+            new AbortController().signal,
+          ),
+        ).rejects.toMatchObject({ code: 'LYLFLOW_EVALUATION_RETRY' })
+        expect(restored.evidence.evaluationRetry).toMatchObject({ attempts })
+        records.save(restored)
+      }
+      return
+    }
     const snapshots = new WikiSnapshots(wiki, config.wikiDisclosure)
     await expect(
       snapshots.publish('123456', commit, pages, new AbortController().signal),
@@ -220,7 +264,7 @@ test('progressive generation cannot publish a rejected page or bypass admission'
     records.close()
     await rm(root, { recursive: true, force: true })
   }
-}, 30000)
+}
 
 test.each(['admitted', 'rejected', 'foreign-projection'] as const)(
   'a resolved progressive conflict resumes the complete generation (%s)',

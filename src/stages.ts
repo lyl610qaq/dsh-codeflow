@@ -229,8 +229,9 @@ export function createStages(
         task.evidence.worktree = worktree
       }
       let disclosure
-      let wikiInput: string
-      if (repo(task).knowledgeManifest) {
+      let wikiInput = ''
+      const progressive = !!repo(task).knowledgeManifest
+      if (progressive) {
         const snapshots = new WikiSnapshots(wiki, config.wikiDisclosure)
         let snapshot =
           typeof task.evidence.wikiSnapshotId === 'string'
@@ -289,14 +290,36 @@ export function createStages(
             ),
           )
         }
-      } else {
+      }
+      const changePrefix = 'projects/repo-' + task.target.repoId + '/changes/'
+      if (
+        !progressive ||
+        (wiki.admission &&
+          store
+            .page(
+              'vectors:' + task.target.repoId,
+              changePrefix,
+              1,
+              store.maxRecordBytes,
+            )[0]
+            ?.id.startsWith(changePrefix))
+      ) {
         const retrieved = await index.searchWithSnapshot(
           task.target.repoId,
           task.input.title + '\n' + task.input.body,
           signal,
-          { baselineSha: worktree.baseCommit, purpose: 'requirement' },
+          {
+            baselineSha: worktree.baseCommit,
+            purpose: 'requirement',
+            admittedChanges: progressive ? wiki.admission : undefined,
+          },
         )
-        wikiInput = JSON.stringify(retrieved.pages)
+        if (progressive) {
+          if (retrieved.pages.length)
+            wikiInput +=
+              '\nReviewed merge history (verify against the task baseline):\n' +
+              JSON.stringify(retrieved.pages)
+        } else wikiInput = JSON.stringify(retrieved.pages)
         captureRetrieval(task, phase, () => retrieved.snapshot)
       }
       const result = await runChild(
@@ -787,7 +810,12 @@ export function createStages(
         return { kind: 'advance', evidence: { pages: id ? [id] : [] } }
       }
       const git = await gitFor(task)
-      if (repo(task).knowledgeManifest) {
+      // Imports and background refresh own the manifest. A merged requirement
+      // also needs its own change page even when none of its files are listed.
+      if (
+        repo(task).knowledgeManifest &&
+        (!task.evidence.merge || task.evidence.importCommit)
+      ) {
         const commit =
           typeof task.evidence.importCommit === 'string'
             ? task.evidence.importCommit
@@ -811,15 +839,16 @@ export function createStages(
             commandPort: port,
           },
         )
-        return {
-          kind: 'advance',
-          evidence: {
-            importCommit: commit,
-            wikiSnapshotId: snapshot.snapshotId,
-            pages: [],
-            sourceCommit: snapshot.sourceCommit,
-          },
+        const published = {
+          importCommit: commit,
+          wikiSnapshotId: snapshot.snapshotId,
+          pages: [],
+          sourceCommit: snapshot.sourceCommit,
         }
+        if (!task.evidence.merge)
+          return { kind: 'advance', evidence: published }
+        // Finish an older in-flight snapshot before resuming merge admission.
+        checkpoint(task, published)
       }
       if (task.evidence.wikiInit) {
         await projectRules(

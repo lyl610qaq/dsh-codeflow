@@ -123,7 +123,18 @@ async function start(config: string) {
   }
 }
 
-test('A survives a Host crash and B receives its merged code and Wiki in a real child Session', async () => {
+test(
+  'A survives a Host crash and B receives its merged code and Wiki in a real child Session',
+  () => runLoop(false),
+  90000,
+)
+test(
+  'progressive Wiki retains overview and recalls a merged change outside the manifest after restart',
+  () => runLoop(true),
+  90000,
+)
+
+async function runLoop(progressive: boolean) {
   const root = await mkdtemp(join(tmpdir(), 'lylflow-loop-'))
   const repo = join(root, 'repo'),
     remote = join(root, 'remote.git')
@@ -138,6 +149,21 @@ test('A survives a Host crash and B receives its merged code and Wiki in a real 
     join(repo, 'README.md'),
     '# Fixture project\n\nFollow the existing module structure.\n',
   )
+  if (progressive) {
+    await writeFile(
+      join(repo, 'manifest.json'),
+      JSON.stringify({
+        version: 1,
+        repoId: '44',
+        overviewPage: 'concepts/project-overview',
+        modules: [
+          { id: 'guide', title: 'Guide', sources: ['README.md'], tests: [] },
+        ],
+        exclude: [],
+      }),
+    )
+    git('add', 'manifest.json')
+  }
   git('add', 'README.md')
   git('commit', '-m', 'Initial documentation')
   git('clone', '--bare', repo, remote)
@@ -176,7 +202,10 @@ test('A survives a Host crash and B receives its merged code and Wiki in a real 
       implementationTools: ['fixture_edit'],
       operatorSessionIds: ['operator'],
       repositories: [
-        route,
+        {
+          ...route,
+          knowledgeManifest: progressive ? 'manifest.json' : undefined,
+        },
         { ...route, sourceId: 'second', projectId: 'second' },
         {
           ...route,
@@ -195,6 +224,15 @@ test('A survives a Host crash and B receives its merged code and Wiki in a real 
   let host: Awaited<ReturnType<typeof start>> | undefined
   try {
     host = await start(configPath)
+    if (progressive) {
+      await host.wait(
+        (m) =>
+          m.type === 'task' &&
+          m.task.evidence.wikiRefresh &&
+          m.task.state === 'completed',
+        true,
+      )
+    }
     const initialized = await host.rpc('command', { line: '/wiki-init o/r' })
     const initId = initialized.result.text
     await host.wait(
@@ -283,6 +321,18 @@ test('A survives a Host crash and B receives its merged code and Wiki in a real 
           })
         ).status,
       ).toBe(202)
+    if (progressive) {
+      const written = await host.wait(
+        (m) =>
+          m.type === 'task' &&
+          m.task.id === taskA &&
+          m.task.state === 'indexing',
+        true,
+      )
+      expect(written.task.evidence.pages).toEqual([
+        'projects/repo-44/changes/' + taskA,
+      ])
+    }
     await host.wait((message) => message.type === 'index-failed')
     const evaluated = await host.rpc('inspect', { taskId: taskA })
     expect(
@@ -346,6 +396,12 @@ test('A survives a Host crash and B receives its merged code and Wiki in a real 
         'utf8',
       ),
     ).toContain('"A"')
+    if (progressive) {
+      expect(b.sessions.join('\n')).toContain(
+        'projects/repo-44/concepts/project-overview',
+      )
+      expect(b.sessions.join('\n')).toContain('Published A')
+    }
     expect(b.sessions.join('\n')).toContain(changes[0].id)
     expect(b.sessions.join('\n')).toContain(changes[0].value.digest)
     expect(b.sessions.join('\n')).toContain(pr.merge_commit_sha)
@@ -375,4 +431,4 @@ test('A survives a Host crash and B receives its merged code and Wiki in a real 
     await host?.stop()
     await rm(root, { recursive: true, force: true })
   }
-}, 90000)
+}

@@ -295,11 +295,17 @@ export function createRunner(
         )
       if (!task || task.state !== 'blocked' || !task.resumeAt)
         throw new Error('Task is not retryable')
-      const { evaluationRetry: _evaluationRetry, ...evidence } = task.evidence
+      const {
+        evaluationRetry: _evaluationRetry,
+        snapshotFailures: _snapshotFailures,
+        ...evidence
+      } = task.evidence
       store.save(
         {
           ...task,
           state: task.resumeAt,
+          error: undefined,
+          resumeAt: undefined,
           attempts: 0,
           evidence,
           nextAt: 0,
