@@ -5,6 +5,8 @@ kind: user-guide
 
 # GitHub 公网 Webhook 与原生桌面验收手册
 
+以下原始步骤针对旧版。使用 [SQLite v6 事件模式](../upgrade-guide/github-webhooks/guide.md)时，另按[切换验收矩阵](../superpowers/plans/2026-12-22-github-webhooks/03-acceptance.md)记录重复投递、停机重投和静默期间的 GitHub 请求数。使用真实 GitHub GUID 及 application/json，重复投递应返回 200。
+
 适用版本：Lylflow 0.2.1、Windows 安装版 DSH 0.2.2-rc.5。操作对象是一次性仓库 `lyl610qaq/test-dsh`。本手册提供待执行的验收步骤，不表示公网入口或原生桌面用例已经通过。已完成的真实模型、PR、人工合并、Wiki 与硅基流动验证见[真实服务联调记录](real-services-2026-12-02.md)。
 
 ## 1. 验收目标与环境

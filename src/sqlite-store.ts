@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { Task, State } from './store.ts'
 import { LylflowError } from './error.ts'
 /** Monotonic plugin database generation; earlier runtimes reject newer records. */
-export const SCHEMA_VERSION = 5
+export const SCHEMA_VERSION = 6
 
 export class SqliteStore {
   private readonly db: DatabaseSync
@@ -46,7 +46,12 @@ export class SqliteStore {
           if (
             reader.prepare('PRAGMA user_version').get()?.user_version !==
               version ||
-            reader.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok'
+            reader.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok' ||
+            !reader
+              .prepare(
+                "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='records'",
+              )
+              .get()
           )
             throw new LylflowError(
               'BACKUP',
@@ -56,23 +61,64 @@ export class SqliteStore {
           reader.close()
         }
       }
-    } catch (error) {
-      this.db.close()
-      throw error
-    }
-    this.db.exec(
-      'PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA cache_size=-' +
-        cacheKiB +
-        ';',
-    )
-    this.db.exec(`
+      this.db.exec(
+        'PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA cache_size=-' +
+          cacheKiB +
+          ';',
+      )
+      this.transaction(() =>
+        this.db.exec(`
       CREATE TABLE IF NOT EXISTS records (collection TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY(collection,id)) STRICT;
       CREATE TABLE IF NOT EXISTS active_imports (repo TEXT PRIMARY KEY, id TEXT NOT NULL) STRICT;
       CREATE INDEX IF NOT EXISTS runnable_tasks ON records(json_extract(value,'$.nextAt'),id) WHERE collection='tasks' AND json_extract(value,'$.state') NOT IN ('completed','blocked','cancelled');
       CREATE INDEX IF NOT EXISTS project_task_states ON records(json_extract(value,'$.target.repoId'),json_extract(value,'$.state')) WHERE collection='tasks';
+      CREATE TABLE IF NOT EXISTS github_deliveries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        data TEXT NOT NULL,
+        sourceId TEXT AS (json_extract(data,'$.sourceId')),
+        repoId TEXT AS (json_extract(data,'$.repoId')),
+        delivery TEXT AS (json_extract(data,'$.delivery')),
+        bytes INTEGER NOT NULL,
+        receivedAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('pending','processing','retry_wait','applied','ignored','dead')),
+        nextAt INTEGER, lease TEXT,
+        attempts INTEGER NOT NULL DEFAULT 0, roundAttempts INTEGER NOT NULL DEFAULT 0,
+        replayCount INTEGER NOT NULL DEFAULT 0, errorCode TEXT, taskId TEXT,
+        UNIQUE(sourceId,repoId,delivery)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS github_due ON github_deliveries(nextAt,id) WHERE state IN ('pending','retry_wait');
+      CREATE INDEX IF NOT EXISTS github_history ON github_deliveries(repoId,id);
+      CREATE INDEX IF NOT EXISTS github_retention ON github_deliveries(updatedAt) WHERE state IN ('applied','ignored');
+      CREATE INDEX IF NOT EXISTS github_delivery_bytes ON github_deliveries(bytes);
+      CREATE TABLE IF NOT EXISTS github_signals (
+        seq INTEGER PRIMARY KEY REFERENCES github_deliveries(id) ON DELETE CASCADE,
+        objectKey TEXT NOT NULL, settled INTEGER NOT NULL DEFAULT 0
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS github_object_order ON github_signals(objectKey,seq) WHERE settled=0;
+      CREATE TRIGGER IF NOT EXISTS github_signal_state AFTER UPDATE OF state ON github_deliveries
+      BEGIN
+        UPDATE github_signals SET settled=(new.state IN ('applied','ignored','dead')) WHERE seq=new.id;
+      END;
+      CREATE TABLE IF NOT EXISTS github_delivery_actions (
+        repoId TEXT NOT NULL, operation TEXT NOT NULL,
+        deliveryId INTEGER NOT NULL REFERENCES github_deliveries(id) ON DELETE CASCADE,
+        actor TEXT NOT NULL, reason TEXT NOT NULL, createdAt INTEGER NOT NULL,
+        replay INTEGER NOT NULL, bytes INTEGER NOT NULL,
+        PRIMARY KEY(repoId,operation), UNIQUE(deliveryId,replay)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS github_action_bytes ON github_delivery_actions(bytes);
       PRAGMA user_version=${SCHEMA_VERSION};
       DELETE FROM records WHERE collection='wiki-snapshot-refs' AND id IN (SELECT id FROM records WHERE collection='tasks' AND json_extract(value,'$.state') IN ('completed','cancelled'));
-    `)
+    `),
+      )
+    } catch (error) {
+      this.db.close()
+      throw error
+    }
+  }
+  /** Prepare an indexed query on the same connection as record transactions. */
+  prepare(sql: string) {
+    return this.db.prepare(sql)
   }
   /** @returns An identity that changes after this connection writes or another connection commits. */
   changeToken(): string {
@@ -174,12 +220,16 @@ export class SqliteStore {
     return result
   }
   /** @returns Pending task keys without loading their requirement bodies. */
-  pendingIds(limit: number, now = Date.now()): string[] {
+  pendingIds(limit: number, now = Date.now(), webhook = false): string[] {
     return this.db
       .prepare(
-        "SELECT id FROM records AS task WHERE collection='tasks' AND json_extract(value,'$.state') NOT IN ('completed','blocked','cancelled') AND json_extract(value,'$.nextAt')<=? AND (json_extract(value,'$.evidence.wikiSource') IS NULL OR NOT EXISTS (SELECT 1 FROM records AS paused WHERE paused.collection='wiki-paused' AND paused.id=json_extract(task.value,'$.target.repoId') AND paused.value='true')) ORDER BY id LIMIT ?",
+        `SELECT id FROM records AS task WHERE collection='tasks' AND json_extract(value,'$.state') NOT IN ('completed','blocked','cancelled')
+        AND (json_extract(value,'$.nextAt')<=? OR (?=1 AND json_extract(value,'$.state')='awaiting_merge' AND json_extract(value,'$.evidence.mergePollFailures') IS NULL))
+        AND (?=0 OR json_extract(value,'$.state')!='awaiting_merge' OR EXISTS
+          (SELECT 1 FROM records AS signal WHERE signal.collection='merges' AND signal.id=task.id))
+        AND (json_extract(value,'$.evidence.wikiSource') IS NULL OR NOT EXISTS (SELECT 1 FROM records AS paused WHERE paused.collection='wiki-paused' AND paused.id=json_extract(task.value,'$.target.repoId') AND paused.value='true')) ORDER BY id LIMIT ?`,
       )
-      .all(now, limit)
+      .all(now, Number(webhook), Number(webhook), limit)
       .map((row) => String(row.id))
   }
   task(id: string): Task | undefined {
@@ -216,7 +266,7 @@ export class SqliteStore {
         .get(collection)?.count,
     )
   }
-  save(task: Task, expectedRevision?: number): void {
+  save(task: Task, expectedRevision?: number, consumedMerge?: string): void {
     this.transaction(() => {
       const current = this.task(task.id)
       if (
@@ -225,6 +275,15 @@ export class SqliteStore {
       )
         throw new LylflowError('STALE', 'Task revision changed')
       this.put('tasks', task.id, Task.parse(task))
+      if (consumedMerge !== undefined) {
+        const hint = this.get(
+          'merges',
+          task.id,
+          z.object({ delivery: z.string().optional() }),
+        )
+        if (hint && (hint.delivery ?? 'legacy') === consumedMerge)
+          this.delete('merges', task.id)
+      }
       if (['completed', 'cancelled'].includes(task.state))
         this.delete('wiki-snapshot-refs', task.id)
       if (['completed', 'cancelled', 'blocked'].includes(task.state))

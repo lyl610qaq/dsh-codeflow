@@ -1,6 +1,6 @@
 # GitHub Webhook 事件驱动设计
 
-2026-12-22 · 提案，尚未实现 · 基线 `b1c2783` · [实现总计划](../plans/2026-12-22-github-webhooks.md)
+2026-12-22 · 设计基线 `b1c2783` · [实现总计划](../plans/2026-12-22-github-webhooks.md) · [本地验证及实现差异](../../verification/github-webhooks.md)
 
 目标是让 Lylflow 在没有事件、人工操作和待恢复工作的情况下，对 GitHub 产生 **零次定时 API 请求和零次定时 Git 拉取**。给 `agent-scope` 的 Issue 加上 `dsh:implement` 后，GitHub 主动通知 Host。人工合并仍是写入变更知识的前提。仓库目标分支另有提交时，项目快照也能更新。
 

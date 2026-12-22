@@ -1,5 +1,7 @@
 # agent-scope 接入
 
+使用 [GitHub 事件模式](upgrade-guide/github-webhooks/guide.md)时，确认已订阅 Issues、Pull requests、Push 及所需的 Check suites。首次切换在授权 Session 执行 `/lylflow cutover 1241265782`，按页继续到 done，再用 `/lylflow watch-status 1241265782` 和 Knowledge 的 GitHub 事件页核对存量任务。下文按周期扫描的设置仅适用于 legacy。
+
 目标仓库为 `lyl610qaq/agent-scope`（ID `1241265782`），分支 `main`。本实现的代码与接入材料分别位于 Lylflow 和 agent-scope 的 `codex/agent-scope-wiki-issues` 分支。
 
 仓库配置使用 `sourceId=github-agent-scope`、`projectId=1241265782`、`repoId=1241265782`。`github.sourceIds` 必须包含同一 sourceId。配置 `knowledgeManifest=docs/knowledge/manifest.json` 前先将清单合并进目标 main；没有根 README，因此 `documents` 显式设置为 `docs/user-management-api.md` 和 `docs/operations/interview-question-review-acceptance.md`。

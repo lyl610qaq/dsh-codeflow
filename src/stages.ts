@@ -14,6 +14,7 @@ import type { SqliteStore } from './sqlite-store.ts'
 import type { Stages } from './runner.ts'
 import type { GitHubApi } from './github/api.ts'
 import { verifyPull, publishDraft } from './github/delivery.ts'
+import { eligibleIssue } from './github/issue-source.ts'
 import { Git } from './git.ts'
 import { commandPort } from './subprocess.ts'
 import { runChild } from './dsh-agents.ts'
@@ -93,6 +94,16 @@ export function createStages(
   token: () => Promise<string>,
 ): Stages {
   const port = commandPort(ctx)
+  function branchName(task: Task) {
+    const revision = task.evidence.checkoutRevision
+    return (
+      'lylflow/' +
+      task.id.slice(0, 24) +
+      (revision === undefined
+        ? ''
+        : '-r' + z.number().int().positive().parse(revision))
+    )
+  }
   function repo(task: Task) {
     const result = config.repositories.find(
       (repo) => repo.repoId === task.target.repoId,
@@ -222,7 +233,7 @@ export function createStages(
         }
         worktree = await ctx.worktrees.create(
           handle.agent,
-          { name: 'lylflow/' + task.id.slice(0, 24), from: base },
+          { name: branchName(task), from: base },
           signal,
         )
         checkpoint(task, { worktree })
@@ -520,7 +531,19 @@ export function createStages(
       await archive(
         config.wikiRoot,
         task.target.repoId,
-        'requirements/' + task.id + '/' + digest(task.input.revision) + '.json',
+        'requirements/' +
+          task.id +
+          '/' +
+          digest(
+            config.github.triggerMode === 'webhook'
+              ? JSON.stringify([
+                  task.input.revision,
+                  task.input.title,
+                  task.input.body,
+                ])
+              : task.input.revision,
+          ) +
+          '.json',
         JSON.stringify(task.input),
       )
       const { result } = await child(
@@ -602,7 +625,7 @@ export function createStages(
           kind: 'blocked',
           error: 'No current Host verification for candidate',
         }
-      const head = 'lylflow/' + task.id.slice(0, 24)
+      const head = branchName(task)
       const intent = {
         taskId: task.id,
         repoId: task.target.repoId,
@@ -615,8 +638,40 @@ export function createStages(
       store.put('branch-intents', task.target.repoId + '/' + head, intent)
       const pr = await publishDraft(
         api,
-        () =>
-          pushCandidate(port, config, repo(task), commit, head, token, signal),
+        async () => {
+          if (
+            config.github.triggerMode === 'webhook' &&
+            config.github.sourceIds.includes(task.target.sourceId)
+          ) {
+            const current = await eligibleIssue(
+              api,
+              task.target,
+              task.input.externalRequirementId,
+              config.webhook.label,
+              signal,
+              task.input.deliveryKey,
+            )
+            if (
+              !current ||
+              current.title !== task.input.title ||
+              current.body !== task.input.body
+            )
+              throw new LylflowError(
+                'ISSUE_CHANGED',
+                'Issue is no longer eligible or its content changed. Review the requirement.',
+              )
+          }
+          signal.throwIfAborted()
+          return pushCandidate(
+            port,
+            config,
+            repo(task),
+            commit,
+            head,
+            token,
+            signal,
+          )
+        },
         {
           ...task.target,
           head,
@@ -682,7 +737,8 @@ export function createStages(
         'merges/' + prNumber + '/' + merge + '/evidence.json',
         JSON.stringify(evidence),
       )
-      store.delete('merges', task.id)
+      if (config.github.triggerMode !== 'webhook')
+        store.delete('merges', task.id)
       return { kind: 'advance', evidence }
     },
     async writing_wiki(task, signal) {

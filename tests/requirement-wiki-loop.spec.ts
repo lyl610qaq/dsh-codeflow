@@ -134,7 +134,12 @@ test(
   90000,
 )
 
-async function runLoop(progressive: boolean) {
+test(
+  'signed webhook mode restores a merged requirement across Host restart without GitHub scans',
+  () => runLoop(true, true),
+  150000,
+)
+async function runLoop(progressive: boolean, events = false) {
   const root = await mkdtemp(join(tmpdir(), 'lylflow-loop-'))
   const repo = join(root, 'repo'),
     remote = join(root, 'remote.git')
@@ -195,6 +200,19 @@ async function runLoop(progressive: boolean) {
     configPath,
     JSON.stringify({
       ...example,
+      github: {
+        ...example.github,
+        triggerMode: events ? 'webhook' : 'legacy',
+        issueWatch: {
+          ...example.github.issueWatch,
+          intervalMs: 100,
+          rescanIntervalMs: 150,
+        },
+      },
+      wikiDisclosure: {
+        ...example.wikiDisclosure,
+        ...(events ? { snapshotPollMs: 100 } : {}),
+      },
       dataRoot: join(root, 'state'),
       wikiRoot: join(root, 'knowledge'),
       exclusiveWiki: true,
@@ -216,6 +234,18 @@ async function runLoop(progressive: boolean) {
           localPath: otherRepo,
           gitRemote: otherRemote,
         },
+        ...(events
+          ? [
+              {
+                ...route,
+                repoId: '45',
+                projectId: 'other-github',
+                repository: 'o/other',
+                localPath: otherRepo,
+                gitRemote: otherRemote,
+              },
+            ]
+          : []),
       ],
       embedding: { ...example.embedding, dimensions: 2, model: 'fixture' },
       limits: { ...example.limits, pollMs: 50, maxStages: 1 },
@@ -224,6 +254,27 @@ async function runLoop(progressive: boolean) {
   let host: Awaited<ReturnType<typeof start>> | undefined
   try {
     host = await start(configPath)
+    if (events) {
+      const push = JSON.stringify({
+        repository: { id: 44, full_name: 'o/r' },
+        ref: 'refs/heads/main',
+        after: baseline,
+        deleted: false,
+      })
+      const response = await fetch(host.url + example.webhook.path, {
+        method: 'POST',
+        body: push,
+        headers: {
+          'content-type': 'application/json',
+          'x-github-event': 'push',
+          'x-github-delivery': crypto.randomUUID(),
+          'x-hub-signature-256':
+            'sha256=' +
+            createHmac('sha256', 'fixture').update(push).digest('hex'),
+        },
+      })
+      expect(response.status).toBe(202)
+    }
     if (progressive) {
       await host.wait(
         (m) =>
@@ -264,8 +315,9 @@ async function runLoop(progressive: boolean) {
       },
     })
     const headers = {
+      'content-type': 'application/json',
       'x-github-event': 'issues',
-      'x-github-delivery': 'delivery-a',
+      'x-github-delivery': events ? crypto.randomUUID() : 'delivery-a',
       'x-hub-signature-256':
         'sha256=' +
         createHmac('sha256', 'fixture').update(payload).digest('hex'),
@@ -287,7 +339,7 @@ async function runLoop(progressive: boolean) {
           body: payload,
         })
       ).status,
-    ).toBe(202)
+    ).toBe(events ? 200 : 202)
     const awaiting = await host.wait(
       (message) =>
         message.type === 'task' &&
@@ -296,6 +348,13 @@ async function runLoop(progressive: boolean) {
       true,
     )
     const taskA = awaiting.task.id
+    if (events) {
+      const traffic = await host.rpc('idle-traffic')
+      expect(traffic.start.api).toBeGreaterThan(0)
+      expect(traffic.start.git).toBeGreaterThan(0)
+      expect(traffic.api).toBe(0)
+      expect(traffic.git).toBe(0)
+    }
     const beforeMerge = await host.rpc('inspect', { taskId: taskA })
     expect(beforeMerge.judgedTaskIds).not.toContain(taskA)
     const pr = await host.rpc('merge')
@@ -305,8 +364,9 @@ async function runLoop(progressive: boolean) {
       pull_request: pr,
     })
     const mergeHeaders = {
+      'content-type': 'application/json',
       'x-github-event': 'pull_request',
-      'x-github-delivery': 'merge-a',
+      'x-github-delivery': events ? crypto.randomUUID() : 'merge-a',
       'x-hub-signature-256':
         'sha256=' +
         createHmac('sha256', 'fixture').update(mergedEvent).digest('hex'),
@@ -320,7 +380,7 @@ async function runLoop(progressive: boolean) {
             body: mergedEvent,
           })
         ).status,
-      ).toBe(202)
+      ).toBe(events && repeat > 0 ? 200 : 202)
     if (progressive) {
       const written = await host.wait(
         (m) =>

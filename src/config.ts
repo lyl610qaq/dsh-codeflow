@@ -51,6 +51,17 @@ export const ConfigSchema = z
       intakeTimeoutMs: positive.max(9999).default(8000),
     }),
     github: z.object({
+      triggerMode: z.enum(['legacy', 'webhook']).default('legacy'),
+      delivery: z
+        .object({
+          maxRecords: positive.default(10000),
+          maxBytes: positive.default(33554432),
+          retentionMs: positive.default(604800000),
+          maxAttempts: positive.default(5),
+          initialBackoffMs: positive.default(5000),
+          maxBackoffMs: positive.default(900000),
+        })
+        .prefault({}),
       sourceIds: z.array(z.string().min(1)).min(1),
       credentialRef: z.string().min(1),
       apiUrl: z.url().default('https://api.github.com'),
@@ -136,6 +147,48 @@ export const ConfigSchema = z
       .prefault({}),
   })
   .superRefine((config, context) => {
+    const { triggerMode, delivery, sourceIds, issueWatch } = config.github
+    if (delivery.maxBackoffMs < delivery.initialBackoffMs)
+      context.addIssue({
+        code: 'custom',
+        message: 'github.delivery.maxBackoffMs must cover initialBackoffMs',
+      })
+    if (triggerMode === 'webhook') {
+      if (delivery.maxBytes < 4096)
+        context.addIssue({
+          code: 'custom',
+          message:
+            'github.delivery.maxBytes must fit a delivery and its replay record (4096 bytes)',
+        })
+      if (config.github.credentialRef === config.webhook.secretRef)
+        context.addIssue({
+          code: 'custom',
+          message:
+            'Use a separate Webhook signing secret and GitHub API credential',
+        })
+      if (issueWatch.enabled)
+        context.addIssue({
+          code: 'custom',
+          message: 'Disable github.issueWatch.enabled in webhook mode',
+        })
+      const routes = config.repositories.filter((r) =>
+        sourceIds.includes(r.sourceId),
+      )
+      if (
+        !routes.length ||
+        sourceIds.some((id) => !routes.some((r) => r.sourceId === id)) ||
+        config.repositories.some(
+          (r) => !routes.some((g) => g.repoId === r.repoId),
+        ) ||
+        new Set(routes.map((r) => r.repoId)).size !== routes.length ||
+        new Set(routes.map((r) => r.projectId)).size !== routes.length
+      )
+        context.addIssue({
+          code: 'custom',
+          message:
+            'Webhook mode requires a unique GitHub route for every project and repository',
+        })
+    }
     if (config.evaluation.reportBytes > config.limits.maxRecordBytes)
       context.addIssue({
         code: 'custom',

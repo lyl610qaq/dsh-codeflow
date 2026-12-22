@@ -24,6 +24,8 @@ import { evaluationRevisionStatus } from '../evaluation/eligibility.ts'
 import { queueEvaluatedResolution } from '../evaluation/conflicts.ts'
 import { redactEvidenceText } from '../evaluation/evidence-tools.ts'
 import { WebhookAdmission } from '../github/webhook.ts'
+import type { GitHubInbox } from '../github/inbox.ts'
+import { manageEvents } from '../github/admin.ts'
 import { LylflowError } from '../error.ts'
 import { digest } from '../ids.ts'
 import { archive } from './project.ts'
@@ -52,9 +54,10 @@ export function createKbApi(options: {
   wiki: Wiki
   catalog: ProjectCatalog
   evaluations?: EvaluationStore
+  inbox?: GitHubInbox
   initialize(repo: string): Promise<string>
   wake(): void
-  retry?(id: string): void
+  retry?(id: string): void | Promise<void>
   cancel?(id: string, paused: boolean): Promise<void>
   authorize?(req: IncomingMessage, authenticated: boolean): void
 }) {
@@ -389,6 +392,20 @@ export function createKbApi(options: {
             path !== '/upload'
           )
             input = JSON.parse((await admission.read(req)).toString('utf8'))
+          if (path.startsWith('/github/')) {
+            const result = manageEvents({
+              config,
+              inbox: options.inbox,
+              repo,
+              method: req.method,
+              path,
+              input,
+              cursor: q.get('cursor') ?? undefined,
+              wake: options.wake,
+            })
+            send(200, result)
+            return
+          }
           if (req.method === 'POST' && path === '/upload') {
             await catalog.writable(repo)
             const name = q.get('name') ?? ''
@@ -833,12 +850,17 @@ export function createKbApi(options: {
             }
             for (const row of store.taskStateCounts(repo))
               stats[queueStatus[row.state]] += row.count
-            const rows = store.page(
-              'tasks',
-              q.get('cursor') ?? '',
-              config.limits.pageRows,
-              config.limits.pageBytes,
-            )
+            const taskId = q.get('taskId')
+            const rows = taskId
+              ? store.task(taskId)
+                ? [{ id: taskId }]
+                : []
+              : store.page(
+                  'tasks',
+                  q.get('cursor') ?? '',
+                  config.limits.pageRows,
+                  config.limits.pageBytes,
+                )
             const items = rows
               .map((row) => store.task(row.id)!)
               .filter((task) => task.target.repoId === repo)
@@ -874,7 +896,7 @@ export function createKbApi(options: {
                   ).data,
               })),
               feedback: [],
-              nextCursor: rows.at(-1)?.id,
+              nextCursor: taskId ? undefined : rows.at(-1)?.id,
             })
             return
           }
@@ -895,7 +917,7 @@ export function createKbApi(options: {
                   'Task belongs to another project',
                 )
               if (path === '/queue/retry' && options.retry)
-                options.retry(task.id)
+                await options.retry(task.id)
               else if (path === '/queue/cancel' && options.cancel)
                 await options.cancel(task.id, false)
               else

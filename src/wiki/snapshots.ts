@@ -83,7 +83,11 @@ export class WikiSnapshots {
     input: DisclosurePage[],
     signal: AbortSignal,
     admissions?: SnapshotAdmissions,
-    recovery?: { previousSnapshotId: string | null; taskId: string },
+    recovery?: {
+      previousSnapshotId: string | null
+      taskId: string
+      generation?: number
+    },
   ): Promise<WikiSnapshot> {
     if (
       this.wiki.admission &&
@@ -94,6 +98,27 @@ export class WikiSnapshots {
         'Every progressive page requires evaluation before publication',
       )
     return this.wiki.snapshotOperation(repoId, signal, async () => {
+      if (recovery?.generation !== undefined) {
+        const target = this.wiki.store.get(
+          'github-snapshot-targets',
+          repoId,
+          z.object({
+            id: z.string(),
+            generation: z.number(),
+            commit: z.string(),
+          }),
+        )
+        if (
+          !target ||
+          target.id !== recovery.taskId ||
+          target.generation !== recovery.generation ||
+          target.commit !== sourceCommit
+        )
+          throw new LylflowError(
+            'SNAPSHOT_SUPERSEDED',
+            'A newer branch target superseded this snapshot',
+          )
+      }
       const pages = input.map((page) => DisclosurePage.parse(page))
       if (
         pages.some(

@@ -72,6 +72,7 @@ export async function publishDraft(
     )
   if (existing[0]) return verifyPull(existing[0], target)
   await push()
+  signal.throwIfAborted()
   return verifyPull(
     await api.request(path, signal, 'POST', {
       title: target.title,

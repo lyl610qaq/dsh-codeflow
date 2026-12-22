@@ -40,7 +40,7 @@ export const IssueEvent = z.object({
 export const Issue = IssueEvent.shape.issue.unwrap()
 /** Re-read current eligibility immediately before durable intake. */
 export async function eligibleIssue(
-  api: GitHubApi,
+  api: Pick<GitHubApi, 'get'>,
   route: Route,
   number: string,
   label: string,

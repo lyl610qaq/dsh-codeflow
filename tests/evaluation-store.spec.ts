@@ -66,7 +66,7 @@ test('v3 upgrade keeps original records and a verified immutable backup', async 
     db = new DatabaseSync(path)
     const version = db.prepare('PRAGMA user_version').get()?.user_version
     db.close()
-    expect(version).toBe(5)
+    expect(version).toBe(6)
     db = new DatabaseSync(path + '.v3-backup.sqlite', { readOnly: true })
     expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(3)
     expect(db.prepare('PRAGMA quick_check').get()?.quick_check).toBe('ok')

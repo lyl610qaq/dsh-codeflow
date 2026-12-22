@@ -40,7 +40,7 @@ pnpm dsh plugin --profile web add C:/Users/13211/Desktop/myproject/dsh-plugin/ly
 - `operatorSessionIds` 限定管理命令所在 Session，部署方负责 Session 的访问权限；该字段不是 HTTP 身份凭据。
 - `webhook.secretRef`、`github.credentialRef`、`embedding.credentialRef` 引用 DSH credentials，启动时验证存在。示例只含引用名，不要写入令牌。嵌入 URL、model、dimensions 须匹配真实提供方。
 - `github.sourceIds` 声明 GitHub Issue 适配器实例。默认给 Issue 加 `dsh:implement` 标签登记需求。合并事件仅唤醒查询，最终核对权威 PR 状态和已验证 head SHA。
-- 在 `awaiting_merge` 阶段，GitHub 连接失败、限流或服务端 5xx 会延后轮询，间隔从 `limits.pollMs` 逐次翻倍，受 `github.issueWatch.maxBackoffMs` 限制，并遵守 GitHub 指定的更晚重试时间。连接恢复后清除临时错误。身份、提交或权限校验失败仍按原有失败处理策略阻塞。升级前已阻塞的任务需从蒸馏队列重试。
+- 默认 `legacy` 模式在 `awaiting_merge` 阶段轮询 PR，连接失败、限流或服务端 5xx 时延后查询。事件模式只在收到通知或明确核对时查询，暂时失败会有限重试。身份、提交或权限校验失败时阻塞任务。
 - `wikiWeb` 缺省关闭。管理界面须显式配置 `access: local-owner`、`singleOwner: true`，Host 绑定 loopback，请求通过 DSH 连接认证。远程、多用户、代理访问不支持，`host-owner` 加载时拒绝。
 - `exclusiveWiki: true` 表示 Wiki 由本插件独占写入。默认 `false` 为外部编辑模式：已有页生成候选，操作者在外部保存选定全文后确认摘要，不自动覆盖外部修改。
 - `limits`、`wikiLimits`、`webhook` 控制请求、正文、分页、扫描、写队列、历史与上下文预算。需求、初始化、上传、反馈、迁移、索引共用 `maxStages`；单 Host 独占两个数据根目录。
@@ -94,7 +94,7 @@ pnpm dsh plugin --profile web add C:/Users/13211/Desktop/myproject/dsh-plugin/ly
 
 自动冲突的接受或合并会持久排队重评，HTTP 返回 202 和原任务 ID。外部编辑模式只确认已经保存的选定全文，不覆写文件；未决及被拒绝的选定版本不会进入索引或召回。保存后再改文件会使旧选择失效，需重新读取并提交选择。
 
-渐进 Wiki 先评测整代页面，再发布固定快照；任何候选被淘汰时保留原活动快照。单页冲突决议后继续完成整代恢复，接受的合并正文纳入新的固定快照。SQLite schema 为 v5；主动报告为 v2，历史 v1 报告继续展示但不能用于新的主动调查授权。升级与回退见 [主动调查升级指南](docs/upgrade-guide/active-agent-judge/guide.md)，测试证据和未验证项见 [验证记录](docs/verification/agent-as-judge.md)。
+渐进 Wiki 先评测整代页面，再发布固定快照。任何候选被淘汰时保留原活动快照。单页冲突决议后继续完成整代恢复，接受的合并正文纳入新的固定快照。SQLite schema 为 v6，主动报告为 v2，历史 v1 报告继续展示但不能用于新的主动调查授权。升级与回退见 [SQLite v6 升级指南](docs/upgrade-guide/github-webhooks/guide.md)和[主动调查升级指南](docs/upgrade-guide/active-agent-judge/guide.md)，测试证据和未验证项见 [验证记录](docs/verification/agent-as-judge.md)。
 
 ## 项目知识目录
 
@@ -146,7 +146,7 @@ submit 接收 `sourceProjectId`、`externalRequirementId`、`revision`、`delive
 
 ## Progressive project Wiki and Issue watch
 
-GitHub 零轮询方案仍在设计阶段，见[事件驱动设计](docs/superpowers/specs/2026-12-22-github-webhooks-design.md)和[实现计划](docs/superpowers/plans/2026-12-22-github-webhooks.md)。当前版本仍按下述配置运行。
+启用 `github.triggerMode: webhook` 并关闭 `github.issueWatch.enabled` 后，签名通知负责 Issue 登记、PR 核对和目标分支快照刷新，空闲时不访问 GitHub。进入 Knowledge → GitHub 事件查看所选项目的投递、重放失败项或定向核对。切换前请读[接入与恢复步骤](docs/upgrade-guide/github-webhooks/guide.md)。另见[事件驱动设计](docs/superpowers/specs/2026-12-22-github-webhooks-design.md)和[实现计划](docs/superpowers/plans/2026-12-22-github-webhooks.md)。以下定时刷新说明适用于默认 legacy 模式。
 
 For repositories with `knowledgeManifest`, initialization and periodic refresh publish the pinned source snapshot. Each verified merge gets a separate Judge decision on `changes/<task-id>` using the requirement and merged file evidence, including files outside the manifest. A successful merge task waits for indexing of its admitted change page. The project snapshot follows the configured refresh interval and can still describe an earlier commit. Planning and implementation receive the pinned overview plus separately ranked change excerpts under the vector context budget. Only change revisions with a matching admission report are eligible. Snapshot evaluation counts infrastructure failures per candidate across retries, even when earlier pages are replayed.
 

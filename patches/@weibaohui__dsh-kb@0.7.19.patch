@@ -1,8 +1,8 @@
 diff --git a/client/bundle.js b/client/bundle.js
-index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f3417b84a 100644
+index c311100018c4e917d0330c642d4a0468aaed58c5..944727ad99aa1a83124e0e8e7fc7d5610465245e 100644
 --- a/client/bundle.js
 +++ b/client/bundle.js
-@@ -37,8 +37,90 @@ window.__ModuleLoader__.load({
+@@ -37,8 +37,126 @@ window.__ModuleLoader__.load({
      })()
  
      const NS = 'dshKb'
@@ -20,6 +20,42 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
 +
  
      const ZH = {
++      githubEvents: 'GitHub 事件',
++      ghLegacy: '旧版轮询 · 此项目未启用 Webhook 事件管理',
++      ghWebhook: 'Webhook · 已移交仅表示事件已交给后台处理，知识收录结果请查看任务评测报告。',
++      ghEmpty: '本机没有投递记录，请在 GitHub 查看投递情况',
++      ghNone: '已加载的记录中没有匹配项',
++      ghFilter: '筛选已加载的状态',
++      ghAll: '全部状态',
++      gh_pending: '待处理',
++      gh_processing: '处理中',
++      gh_retry_wait: '等待重试',
++      gh_dead: '已隔离',
++      gh_applied: '已移交',
++      gh_ignored: '已忽略',
++      ghReceived: '最近接收',
++      ghSuccess: '最近移交',
++      ghOldest: '最早积压',
++      ghManual: '最近人工核对',
++      ghError: '最近错误',
++      ghTask: '任务 {id}',
++      ghMissing: '未找到关联任务',
++      ghAttempts: '尝试 {n} 次 · 重放 {r} 次',
++      ghRetry: '下次重试',
++      ghReplay: '重放',
++      ghReconcile: '定向核对',
++      ghConfirmReplay: '确认重放',
++      ghConfirmReconcile: '确认核对',
++      ghWarning: '仅重新排队该投递。已有任务、PR 和评测记录会保留。',
++      ghTarget: '核对对象',
++      ghNumber: '编号',
++      ghReason: '操作原因',
++      ghQueued: '操作已入队',
++      ghInvalid: '无法确认响应，请重试',
++      gh_issues: 'Issue',
++      gh_pull_request: '拉取请求',
++      gh_check_suite: '检查套件 ID',
++      gh_push: '已配置分支',
 +      evaluationInvestigation: '证据调查',
 +      evaluationInconclusive: '证据不足，待补充',
 +      evaluationFailed: '评测服务失败',
@@ -93,7 +129,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
        // 通用
        loading: '加载中…',
        searching: '搜索中…',
-@@ -96,7 +178,7 @@ window.__ModuleLoader__.load({
+@@ -96,7 +214,7 @@ window.__ModuleLoader__.load({
        editDocTitle: '编辑这篇正文（保存即写盘，自动进版本历史）',
        editDocBtn: '✏️ 编辑',
        docEditHintBold: '直接改 Markdown 正文。',
@@ -102,7 +138,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
        docSavedHint: '✓ 已保存',
        docSaveFail: '保存失败：',
        docDirtyConfirm: '有未保存的改动，确定放弃？',
-@@ -152,7 +234,7 @@ window.__ModuleLoader__.load({
+@@ -152,7 +270,7 @@ window.__ModuleLoader__.load({
        schemaSavedHint: '约定已保存 · 自动蒸馏与 agent 的下次加工即按新约定执行 ✅',
        schemaSaveFail: '保存失败：',
        schemaResetFail: '获取默认模板失败：',
@@ -111,7 +147,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
        schemaHintBold: '这份约定只作用于当前知识库',
        schemaNotExist: ' schema.md 当前不存在（曾被删除），保存后将按编辑框内容创建。',
        // 历史视图
-@@ -218,7 +300,7 @@ window.__ModuleLoader__.load({
+@@ -218,7 +336,7 @@ window.__ModuleLoader__.load({
        toastAskAiInserted: '已在新任务页填入问题,发送即让 agent 带检索回答 🤖',
        toastAskAiCopied: '无法自动插入,问题已复制到剪贴板,请在输入框粘贴',
        toastAskAiFail: '插入失败,请手动把问题粘贴到输入框',
@@ -120,10 +156,46 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
        toastFeedbackAuto: '已交给 agent 后台处理 🤖 修完自动标 [done]（进度见蒸馏队列面板）',
        toastFeedbackExecutorDownInserted: '执行器不可用,处理指令已写入输入框,发送即执行 ⚠️',
        toastFeedbackExecutorDownCopied: '执行器不可用,指令已复制到剪贴板,请粘贴发送',
-@@ -273,6 +355,76 @@ window.__ModuleLoader__.load({
+@@ -273,6 +391,112 @@ window.__ModuleLoader__.load({
      }
  
      const EN = {
++      githubEvents: 'GitHub events',
++      ghLegacy: 'Legacy polling · Webhook management is unavailable for this project.',
++      ghWebhook: 'Webhook · Handoff starts background processing. Check task evaluation reports for knowledge acceptance.',
++      ghEmpty: 'No local deliveries. Check delivery history on GitHub.',
++      ghNone: 'No matches in loaded events.',
++      ghFilter: 'Filter loaded events by state',
++      ghAll: 'All states',
++      gh_pending: 'Pending',
++      gh_processing: 'Processing',
++      gh_retry_wait: 'Retrying',
++      gh_dead: 'Quarantined',
++      gh_applied: 'Handed off',
++      gh_ignored: 'Ignored',
++      ghReceived: 'Last received',
++      ghSuccess: 'Last handoff',
++      ghOldest: 'Oldest pending',
++      ghManual: 'Last reconciliation',
++      ghError: 'Last error',
++      ghTask: 'Task {id}',
++      ghMissing: 'Linked task unavailable',
++      ghAttempts: 'Attempts {n} · Replays {r}',
++      ghRetry: 'Next retry',
++      ghReplay: 'Replay',
++      ghReconcile: 'Reconcile',
++      ghConfirmReplay: 'Confirm replay',
++      ghConfirmReconcile: 'Confirm reconciliation',
++      ghWarning: 'Only this delivery will be requeued. Existing tasks, pull requests and evaluations are preserved.',
++      ghTarget: 'Target',
++      ghNumber: 'Number',
++      ghReason: 'Reason',
++      ghQueued: 'Operation queued',
++      ghInvalid: 'Could not confirm the response. Try again.',
++      gh_issues: 'Issue',
++      gh_pull_request: 'Pull request',
++      gh_check_suite: 'Check suite ID',
++      gh_push: 'Configured branch',
 +      evaluationInvestigation: 'Evidence investigation',
 +      evaluationInconclusive: 'More evidence required',
 +      evaluationFailed: 'Evaluation service failed',
@@ -197,7 +269,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
        loading: 'Loading…',
        searching: 'Searching…',
        cancel: 'Cancel',
-@@ -324,7 +476,7 @@ window.__ModuleLoader__.load({
+@@ -324,7 +548,7 @@ window.__ModuleLoader__.load({
        editDocTitle: 'Edit this page (saves to disk; a revision snapshot is kept)',
        editDocBtn: '✏️ Edit',
        docEditHintBold: 'Edit the Markdown source directly. ',
@@ -206,7 +278,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
        docSavedHint: '✓ Saved',
        docSaveFail: 'Save failed: ',
        docDirtyConfirm: 'You have unsaved changes. Discard them?',
-@@ -378,7 +530,7 @@ window.__ModuleLoader__.load({
+@@ -378,7 +602,7 @@ window.__ModuleLoader__.load({
        schemaSavedHint: 'Rules saved · auto-distill and the agent\'s next run will use them ✅',
        schemaSaveFail: 'Save failed: ',
        schemaResetFail: 'Failed to load default template: ',
@@ -215,7 +287,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
        schemaHintBold: 'These rules only apply to the current knowledge base',
        schemaNotExist: ' schema.md does not exist yet (was deleted); saving creates it from the editor.',
        historyPath: '🕐 Revision history of {rel} ({n})',
-@@ -439,7 +591,7 @@ window.__ModuleLoader__.load({
+@@ -439,7 +663,7 @@ window.__ModuleLoader__.load({
        toastAskAiInserted: 'Question filled into the new-task page — send to let the agent answer with retrieval 🤖',
        toastAskAiCopied: 'Could not insert automatically — question copied to clipboard; paste into the composer',
        toastAskAiFail: 'Insert failed — paste the question into the composer manually',
@@ -224,7 +296,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
        toastFeedbackAuto: 'Handed to a background agent 🤖 marks [done] when fixed (progress in the distill queue panel)',
        toastFeedbackExecutorDownInserted: 'Executor unavailable — instruction written into the composer; send to run ⚠️',
        toastFeedbackExecutorDownCopied: 'Executor unavailable — instruction copied to clipboard; paste and send',
-@@ -538,7 +690,7 @@ window.__ModuleLoader__.load({
+@@ -538,7 +762,7 @@ window.__ModuleLoader__.load({
      let composerScope = null
      /** kb composer 槽随宿主视图渲染出的当前会话 id——「问 AI」用来确认视图已切到目标会话。 */
      let kbLiveSessionId
@@ -233,7 +305,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
      let kbsCache = null
      async function fetchKbs(force) {
        if (!force && kbsCache && Date.now() - kbsCache.at < 30000) return kbsCache.kbs
-@@ -572,7 +724,7 @@ window.__ModuleLoader__.load({
+@@ -572,7 +796,7 @@ window.__ModuleLoader__.load({
      html[data-dsh-kb-active] .dshDesktopConversationSurface > *:not([data-dsh-kb-view]){display:none !important}
      html[data-dsh-kb-active] .dsh-kb-view{display:flex;flex-direction:column;height:100%;overflow:hidden}
      html[data-dsh-kb-active] .dsh-kb-view > .kb-trigger{display:none}
@@ -242,7 +314,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
      .kb-head{display:flex;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid var(--dsw-alias-border-l2);flex:none;background:var(--dsw-alias-bg-layer-2)}
      .kb-title{font-size:15px;font-weight:600;margin:0;display:flex;align-items:center;gap:8px;flex:none;white-space:nowrap}
      .kb-root{font-size:11px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));font-family:var(--ds-font-family-code,ui-monospace,monospace);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
-@@ -602,11 +754,29 @@ window.__ModuleLoader__.load({
+@@ -602,11 +826,29 @@ window.__ModuleLoader__.load({
      .kb-item .at{flex:none;border:0;background:transparent;color:var(--dsw-alias-brand-primary);cursor:pointer;font-size:11px;padding:0 2px;opacity:0}
      .kb-item:hover .at{opacity:1}
      .kb-main{flex:1;min-width:0;overflow:auto;padding:20px 26px}
@@ -272,7 +344,22 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
      .kb-docpath{font-size:11px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));font-family:var(--ds-font-family-code,ui-monospace,monospace);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
      /* markdown 渲染 */
      .kb-md{font-size:13.5px;line-height:1.85;max-width:860px}
-@@ -768,7 +938,7 @@ window.__ModuleLoader__.load({
+@@ -655,6 +897,14 @@ window.__ModuleLoader__.load({
+     .kb-q-model{font-size:12px;color:var(--dsw-alias-label-secondary);margin:0 0 12px}
+     .kb-q-model-hint{color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));margin-left:4px}
+     .kb-q-row{display:flex;align-items:flex-start;gap:10px;padding:9px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;margin:0 0 8px}
++    .kb-gh{font-size:13px;line-height:1.6;overflow-wrap:anywhere}
++    .kb-gh .kb-q-banner,.kb-gh .kb-btn{margin-top:6px}
++    .kb-gh .kb-q-head .kb-btn{margin-top:0}
++    .kb-gh .kb-q-model{margin:4px 0}
++    .kb-gh .kb-btn{max-width:100%;overflow-wrap:anywhere}
++    .kb-gh .kb-kbsel{flex:1 1 140px;max-width:220px}
++    .kb-gh-form{display:grid;gap:6px;grid-template-columns:minmax(0,1fr)}
++    .kb-gh-form .kb-search{order:0;min-width:0;width:100%;box-sizing:border-box}
+     .kb-q-main{flex:1;min-width:0}
+     .kb-q-name{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+     .kb-q-rel{font-size:11px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));font-family:var(--ds-font-family-code,ui-monospace,monospace);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@@ -768,7 +1018,7 @@ window.__ModuleLoader__.load({
            const target = m[3].trim()
            nodes.push(h('a', {
              className: 'kb-md-wikilink', key: key++, title: t('wikilinkTitle', { t: target }),
@@ -281,7 +368,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
            }, target))
          } else if (m[5] !== undefined) {
            nodes.push(h('img', { className: 'kb-md-img', key: key++, src: apiFile(normRel(m[6])), alt: m[5], loading: 'lazy' }))
-@@ -884,29 +1054,323 @@ window.__ModuleLoader__.load({
+@@ -884,29 +1134,462 @@ window.__ModuleLoader__.load({
      }
  
      /** 懒加载目录树（一个根节点段，如 wiki / raw）。 */
@@ -491,6 +578,145 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
 +        h('button', { className: 'kb-btn', 'aria-expanded': expanded, onClick: () => setExpanded((value) => !value) }, tt('evaluationTaskReports')),
 +        expanded && h(EvaluationTaskReportsBody, { key: JSON.stringify([kb, taskId]), kb, taskId }))
 +    }
++    function DeliveryTask({ kb, taskId }) {
++      const h = React.createElement
++      const tt = useT()
++      const [open, setOpen] = React.useState(false)
++      const [task, setTask] = React.useState(null)
++      React.useEffect(() => {
++        if (!open) return
++        const controller = new AbortController()
++        fetch(API + '/queue?kb=' + encodeURIComponent(kb) + '&taskId=' + encodeURIComponent(taskId), { signal: controller.signal })
++          .then(readJson).then(data => {
++            const item = data.items.find(row => row.kbId === kb && row.taskId === taskId)
++            if (!controller.signal.aborted) setTask(item || { failure: tt('ghMissing') })
++          }).catch(e => { if (!controller.signal.aborted) setTask({ failure: e.message }) })
++        return () => controller.abort()
++      }, [open, kb, taskId])
++      return h('div', null,
++        h('button', { className: 'kb-btn', 'aria-expanded': open, onClick: () => { setTask(null); setOpen(!open) } }, tt('ghTask', { id: taskId })),
++        open && (!task ? tt('loading') : task.failure ? h('span', { role: 'alert' }, task.failure)
++          : h(React.Fragment, null, h('p', null, task.name, ' · ', task.note || task.status, task.error && ' · ' + task.error), h(EvaluationTaskReports, { kb, taskId }))))
++    }
++
++    function deliveryTarget(item) {
++      return item.event + '.' + item.action + ' ' + (item.number ? '#' + item.number : item.ref || item.branch || '')
++    }
++
++    function DeliveryAction({ kb, item, cancel, queued }) {
++      const h = React.createElement
++      const tt = useT()
++      const [event, setEvent] = React.useState('issues')
++      const [number, setNumber] = React.useState('')
++      const [reason, setReason] = React.useState('')
++      const [busy, setBusy] = React.useState(false)
++      const [error, setError] = React.useState('')
++      const operation = React.useRef(null)
++      const request = React.useRef(null)
++      React.useEffect(() => () => request.current?.abort(), [])
++      const numbered = !item && event !== 'push'
++      const valid = reason.trim() && (!numbered || (/^[1-9]\d*$/.test(number) && Number.isSafeInteger(Number(number))))
++      const submit = async e => {
++        e.preventDefault()
++        if (!valid || request.current) return
++        const controller = new AbortController()
++        request.current = controller
++        setBusy(true)
++        setError('')
++        const url = API + '/github/' + (item ? 'events/replay' : 'reconcile') + '?kb=' + encodeURIComponent(kb)
++        const target = item ? { id: item.id, attempts: item.attempts } : { event, number: numbered ? Number(number) : undefined }
++        const body = { ...target, reason: reason.trim() }
++        try {
++          body.key = editorOperation(operation, url, JSON.stringify(body))
++          const result = await readJson(await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: controller.signal }))
++          if (!result.ok) throw Error(tt('ghInvalid'))
++          if (!controller.signal.aborted) queued()
++        } catch (e) {
++          if (!controller.signal.aborted) { setError(e.message); setBusy(false); request.current = null }
++        }
++      }
++      return h('form', { className: 'kb-gh-form kb-q-banner', onSubmit: submit },
++        item ? h('div', null, deliveryTarget(item), ' · ', item.delivery, ' · ', tt('ghWarning')) :
++          h('select', { className: 'kb-kbsel', 'aria-label': tt('ghTarget'), disabled: busy, value: event,
++            onChange: e => { setEvent(e.target.value); setNumber('') } },
++            ['issues', 'pull_request', 'check_suite', 'push'].map(key => h('option', { key, value: key }, tt('gh_' + key)))),
++        numbered && h('input', { className: 'kb-search', inputMode: 'numeric', name: 'number', 'aria-label': tt('ghNumber'), placeholder: tt('ghNumber'), value: number, disabled: busy, onChange: e => setNumber(e.target.value) }),
++        h('input', { className: 'kb-search', name: 'reason', 'aria-label': tt('ghReason'), placeholder: tt('ghReason'), maxLength: 240, value: reason, disabled: busy, onChange: e => setReason(e.target.value) }),
++        error && h('div', { className: 'kb-err', role: 'alert' }, error),
++        h('div', { className: 'kb-q-stats' },
++          h('button', { className: 'kb-btn primary', type: 'submit', disabled: !valid || busy }, tt(busy ? 'loading' : item ? 'ghConfirmReplay' : 'ghConfirmReconcile')),
++          h('button', { className: 'kb-btn', type: 'button', disabled: busy, onClick: cancel }, tt('cancel'))))
++    }
++
++    function GitHubEvents({ kb, onHint, reloadTick }) {
++      const h = React.createElement
++      const tt = useT()
++      const [data, setData] = React.useState(null)
++      const [loading, setLoading] = React.useState(true)
++      const [error, setError] = React.useState('')
++      const [action, setAction] = React.useState(null)
++      const [filter, setFilter] = React.useState('')
++      const request = React.useRef(null)
++      const load = async cursor => {
++        request.current?.abort()
++        const controller = new AbortController()
++        request.current = controller
++        setLoading(true)
++        setError('')
++        try {
++          const url = API + '/github/events?kb=' + encodeURIComponent(kb) + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '')
++          const page = await readJson(await fetch(url, { signal: controller.signal }))
++          if (controller.signal.aborted) return
++          if (!page.ok || (page.mode === 'webhook' && !page.status) || !Array.isArray(page.items) || page.items.some(row => 'repo-' + row.repoId !== kb)) throw Error(tt('ghInvalid'))
++          setData(old => cursor ? { ...page, items: old.items.concat(page.items) } : page)
++        } catch (e) {
++          if (!controller.signal.aborted) setError(e.message)
++        } finally {
++          if (!controller.signal.aborted) setLoading(false)
++        }
++      }
++      React.useEffect(() => {
++        if (!action) load()
++        return () => request.current?.abort()
++      }, [kb, reloadTick, action])
++      const notice = error ? h('div', { className: 'kb-err', role: 'alert' }, error, ' ',
++        h('button', { className: 'kb-btn', onClick: () => load() }, tt('retry'))) : loading && h('div', { className: 'kb-spin', role: 'status' }, tt('loading'))
++      if (!data) return notice
++      const webhook = data.mode === 'webhook'
++      const status = data.status
++      if (!webhook && !status) return h('section', null, h('p', { className: 'kb-title' }, tt('githubEvents')), h('p', { className: 'kb-q-model' }, tt('ghLegacy')), notice)
++      const states = ['pending', 'processing', 'retry_wait', 'dead', 'applied', 'ignored']
++      const rows = data.items.filter(row => !filter || row.state === filter)
++      const form = action && h(DeliveryAction, { kb, item: action.item, cancel: () => setAction(null),
++        queued: () => { onHint(tt('ghQueued')); setAction(null) } })
++      return h('section', { className: 'kb-gh' },
++        h('div', { className: 'kb-q-head' },
++          h('span', { className: 'kb-title' }, tt('githubEvents')),
++          h('select', { className: 'kb-kbsel', disabled: !!action, value: filter, 'aria-label': tt('ghFilter'), onChange: e => setFilter(e.target.value) },
++            h('option', { value: '' }, tt('ghAll')), states.map(key => h('option', { key, value: key }, tt('gh_' + key)))),
++          webhook && h('button', { className: 'kb-btn', disabled: !!action || loading, onClick: () => setAction({}) }, tt('ghReconcile'))),
++        action && !action.item && form,
++        h('div', { className: 'kb-q-model' }, tt(webhook ? 'ghWebhook' : 'ghLegacy')),
++        h('div', { className: 'kb-q-stats' }, states.map(key => h('span', { className: 'kb-chip', key }, tt('gh_' + key), ' ', status[key === 'retry_wait' ? 'retryWait' : key]))),
++        h('div', { className: 'kb-q-banner' },
++          [['ghReceived', status.lastReceivedAt], ['ghSuccess', status.lastSuccessAt], ['ghOldest', status.oldestPendingAt], ['ghManual', status.lastManualAt]]
++            .map(([label, value]) => tt(label) + ' ' + (fmtTime(value) || '—')).join(' · '),
++          status.lastErrorCode && h('div', null, tt('ghError'), ' ', status.lastErrorCode),
++          status.taskId && !rows.some(row => row.taskId === status.taskId) && h(DeliveryTask, { key: status.taskId, kb, taskId: status.taskId })),
++        notice,
++        !rows.length && !loading && h('div', { className: 'kb-empty' }, tt(filter ? 'ghNone' : 'ghEmpty')),
++        rows.map(row => h('article', { key: row.id, className: 'kb-q-row' },
++          h('div', { className: 'kb-q-main' },
++            h('span', { className: 'kb-chip' }, tt('gh_' + row.state)), ' ', deliveryTarget(row),
++            h('div', { className: 'kb-q-model' }, row.delivery, ' · ', fmtTime(row.receivedAt), row.sha && ' · ' + row.sha),
++            h('div', null, tt('ghAttempts', { n: row.attempts, r: row.replayCount }), row.errorCode && ' · ' + row.errorCode,
++              row.nextAt && row.state === 'retry_wait' ? ' · ' + tt('ghRetry') + ' ' + fmtTime(row.nextAt) : null),
++            row.taskId && h(DeliveryTask, { key: row.taskId, kb, taskId: row.taskId }),
++            webhook && row.state === 'dead' && (action?.item === row ? form :
++              h('button', { className: 'kb-btn', disabled: !!action || loading, onClick: () => setAction({ item: row }) }, tt('ghReplay')))))),
++        data.nextCursor && h('button', { className: 'kb-btn', disabled: !!action || loading, onClick: () => load(data.nextCursor) }, tt('loadMore')))
++    }
++
 +    function ProjectConflicts({ kb, exclusive, onHint, onChanged }) {
 +      const [state, setState] = React.useState({ items: [] })
 +      const [candidate, setCandidate] = React.useState(null)
@@ -609,7 +835,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
            .catch(() => setKids((k) => ({ ...k, [rel]: [] })))
        }
  
-@@ -939,6 +1403,7 @@ window.__ModuleLoader__.load({
+@@ -939,6 +1622,7 @@ window.__ModuleLoader__.load({
              ))
            }
          }
@@ -617,7 +843,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
          return rows
        }
  
-@@ -965,7 +1430,7 @@ window.__ModuleLoader__.load({
+@@ -965,7 +1649,7 @@ window.__ModuleLoader__.load({
  
        React.useEffect(() => {
          let alive = true
@@ -626,7 +852,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
            .then(readJson)
            .then((d) => {
              if (!alive) return
-@@ -1013,12 +1478,12 @@ window.__ModuleLoader__.load({
+@@ -1013,12 +1697,12 @@ window.__ModuleLoader__.load({
        React.useEffect(() => {
          let alive = true
          setState({ status: 'loading' })
@@ -641,7 +867,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
  
        if (state.status === 'loading') return h('div', { className: 'kb-spin' }, tt('loading'))
        if (state.status === 'error') return h('div', { className: 'kb-err' }, tt('readFail') + state.message)
-@@ -1033,7 +1498,7 @@ window.__ModuleLoader__.load({
+@@ -1033,7 +1717,7 @@ window.__ModuleLoader__.load({
        const openDel = async () => {
          setDel({ refs: null })
          try {
@@ -650,7 +876,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
            const hits = (d.hits || []).map((x) => x.rel || x.path || '').filter((x) => x && x !== rel)
            setDel({ refs: Array.from(new Set(hits)) })
          } catch (e) { setDel({ refs: [] }) }
-@@ -1056,6 +1521,8 @@ window.__ModuleLoader__.load({
+@@ -1056,6 +1740,8 @@ window.__ModuleLoader__.load({
  
        return h('div', null,
          meta.length ? h('div', { className: 'kb-meta' }, meta) : null,
@@ -659,7 +885,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
          h('div', { className: 'kb-docbar' },
            h('span', { className: 'kb-docpath', title: rel }, rel + (doc.size != null ? ' · ' + fmtSize(doc.size) : '') + (doc.mtime ? ' · ' + fmtTime(doc.mtime) : '')),
            h('button', { className: 'kb-btn', onClick: () => onAt(rel) }, tt('docAtAgent')),
-@@ -1063,7 +1530,7 @@ window.__ModuleLoader__.load({
+@@ -1063,7 +1749,7 @@ window.__ModuleLoader__.load({
            inWiki && isMd && props.onEdit ? h('button', { className: 'kb-btn', title: tt('editDocTitle'), onClick: () => props.onEdit(rel) }, tt('editDocBtn')) : null,
            (inWiki || inRaw) && props.onDelete ? h('button', { className: 'kb-btn danger', title: tt('delDocTitle'), onClick: openDel }, tt('delDocBtn')) : null,
            inWiki && isMd ? h('button', { className: 'kb-btn', title: tt('historyTitle'), onClick: () => onNav({ kind: 'history', rel }) }, tt('historyBtn')) : null,
@@ -668,7 +894,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
            doc.kind !== 'binary' ? h('a', { className: 'kb-btn', style: { textDecoration: 'none' }, href: apiFile(rel, true), title: tt('downloadTitle') }, tt('downloadBtn')) : null,
            doc.kind === 'binary' ? h('a', { className: 'kb-btn', style: { textDecoration: 'none' }, href: apiFile(rel, true) }, tt('downloadBinary')) : null,
            inRaw ? h('label', { className: 'kb-btn', style: { cursor: 'pointer' }, title: tt('uploadToTitle', { dir: dirOf || 'raw' }) },
-@@ -1082,7 +1549,7 @@ window.__ModuleLoader__.load({
+@@ -1082,7 +1768,7 @@ window.__ModuleLoader__.load({
                    del.refs.length > 8 ? h('span', null, '… 共 ' + del.refs.length + ' 处命中') : null),
              h('div', { className: 'kb-modal-acts' },
                h('button', { className: 'kb-btn', onClick: () => setDel(null) }, tt('cancel')),
@@ -677,7 +903,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
              ),
            ),
          ),
-@@ -1101,7 +1568,7 @@ window.__ModuleLoader__.load({
+@@ -1101,7 +1787,7 @@ window.__ModuleLoader__.load({
              ),
              h('div', { className: 'kb-modal-acts' },
                h('button', { className: 'kb-btn', onClick: () => setFb(null) }, tt('cancel')),
@@ -686,7 +912,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
              ),
            ),
          ),
-@@ -1121,34 +1588,49 @@ window.__ModuleLoader__.load({
+@@ -1121,34 +1807,49 @@ window.__ModuleLoader__.load({
        const tt = useT()
        const { kb, kbName, onDone, onHint, onSaved } = props
        const [state, setState] = React.useState({ status: 'loading' })
@@ -746,7 +972,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
          } catch (e) { onHint(tt('schemaResetFail') + ((e && e.message) || e)) }
        }
  
-@@ -1157,21 +1639,21 @@ window.__ModuleLoader__.load({
+@@ -1157,21 +1858,21 @@ window.__ModuleLoader__.load({
        return h('div', { className: 'kb-schema' },
          h('div', { className: 'kb-docbar' },
            h('span', { className: 'kb-docpath' }, tt('schemaPath', { name: kbName || tt('schemaMainLib') })),
@@ -773,7 +999,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
              }
            },
          }),
-@@ -1187,29 +1669,43 @@ window.__ModuleLoader__.load({
+@@ -1187,29 +1888,43 @@ window.__ModuleLoader__.load({
        const tt = useT()
        const { rel, kb, onDone, onHint, onSaved } = props
        const [state, setState] = React.useState({ status: 'loading' })
@@ -826,7 +1052,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
        }
  
        if (state.status === 'loading') return h('div', { className: 'kb-spin' }, tt('loading'))
-@@ -1217,17 +1713,17 @@ window.__ModuleLoader__.load({
+@@ -1217,17 +1932,17 @@ window.__ModuleLoader__.load({
        return h('div', { className: 'kb-schema' },
          h('div', { className: 'kb-docbar' },
            h('span', { className: 'kb-docpath', title: rel }, rel),
@@ -848,7 +1074,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
              }
            },
          }),
-@@ -1245,9 +1741,9 @@ window.__ModuleLoader__.load({
+@@ -1245,9 +1960,9 @@ window.__ModuleLoader__.load({
  
        const load = React.useCallback(() => {
          setState((s) => ({ ...s, status: 'loading' }))
@@ -860,7 +1086,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
            .catch((e) => setState({ status: 'error', message: String((e && e.message) || e) }))
        }, [kb])
        React.useEffect(() => { load() }, [load])
-@@ -1255,8 +1751,8 @@ window.__ModuleLoader__.load({
+@@ -1255,8 +1970,8 @@ window.__ModuleLoader__.load({
        const act = async (kind, it) => {
          if (kind === 'purge' && !window.confirm(tt('trashPurgeConfirm', { name: it.rel }))) return
          try {
@@ -871,7 +1097,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
            }))
            onHint(kind === 'restore' ? tt('trashRestoredHint', { rel: it.rel }) : tt('trashPurgedHint', { rel: it.rel }))
            if (onChanged) onChanged()
-@@ -1267,7 +1763,7 @@ window.__ModuleLoader__.load({
+@@ -1267,7 +1982,7 @@ window.__ModuleLoader__.load({
        const purgeAll = async () => {
          if (!window.confirm(tt('trashPurgeAllConfirm', { n: state.items.length }))) return
          try {
@@ -880,7 +1106,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
              method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
            }))
            onHint(tt('trashPurgedAllHint', { n: state.items.length }))
-@@ -1285,6 +1781,7 @@ window.__ModuleLoader__.load({
+@@ -1285,6 +2000,7 @@ window.__ModuleLoader__.load({
            h('button', { className: 'kb-btn', onClick: load }, tt('refresh')),
            state.items.length ? h('button', { className: 'kb-btn danger', onClick: purgeAll }, tt('trashPurgeAllBtn')) : null,
          ),
@@ -888,7 +1114,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
          state.items.length === 0 ? h('div', { className: 'kb-empty' }, tt('trashEmpty')) : null,
          state.items.map((it) => h('div', { key: it.entry, className: 'kb-docbar' },
            h('span', { className: 'kb-docpath', title: it.entry }, it.rel),
-@@ -1306,16 +1803,16 @@ window.__ModuleLoader__.load({
+@@ -1306,16 +2022,16 @@ window.__ModuleLoader__.load({
  
        const load = React.useCallback(() => {
          setState({ status: 'loading' })
@@ -908,7 +1134,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
            setViewing({ ts, text: d.text })
          } catch (e) { onHint(tt('historyReadFail') + ((e && e.message) || e)) }
        }
-@@ -1323,9 +1820,9 @@ window.__ModuleLoader__.load({
+@@ -1323,9 +2039,9 @@ window.__ModuleLoader__.load({
        const restore = async (ts) => {
          if (!window.confirm(tt('historyRestoreConfirm', { rel, ts: ts.slice(0, 15) }))) return
          try {
@@ -920,7 +1146,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
            }))
            onHint(tt('historyRestoredHint'))
            onRestored()
-@@ -1346,6 +1843,7 @@ window.__ModuleLoader__.load({
+@@ -1346,6 +2062,7 @@ window.__ModuleLoader__.load({
            h('button', { className: 'kb-btn', onClick: () => onNav({ kind: 'doc', rel }) }, tt('historyBack')),
            h('button', { className: 'kb-btn', onClick: load }, tt('refresh')),
          ),
@@ -928,7 +1154,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
          state.items.length === 0 ? h('div', { className: 'kb-empty' }, tt('historyEmpty')) : null,
          viewing ? h('div', null,
            h('div', { className: 'kb-docbar' },
-@@ -1377,21 +1875,22 @@ window.__ModuleLoader__.load({
+@@ -1377,21 +2094,22 @@ window.__ModuleLoader__.load({
        React.useEffect(() => {
          let alive = true
          setState({ status: 'loading' })
@@ -954,7 +1180,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
          hits.map((hit, i) => h('div', { className: 'kb-hit', key: i },
            h('button', { className: 'kb-hit-file', onClick: () => onNav({ kind: 'doc', rel: hit.rel }) }, '📄', hit.rel),
            h('button', { className: 'kb-item', style: { width: 'auto', display: 'inline-flex', marginLeft: 8, padding: '0 6px', fontSize: 11 }, onClick: () => onAt(hit.rel) }, '@'),
-@@ -1473,19 +1972,23 @@ window.__ModuleLoader__.load({
+@@ -1473,19 +2191,23 @@ window.__ModuleLoader__.load({
          ) : null,
          data.enabled === false && h('div', { className: 'kb-q-banner' },
            tt('qDisabledBanner')),
@@ -981,7 +1207,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
            ),
            h('div', { className: 'kb-q-side' },
              h('span', { className: 'kb-q-time' }, it.finishedAt || it.startedAt ? fmtTime(Date.parse(it.finishedAt || it.startedAt)) : ''),
-@@ -1494,7 +1997,7 @@ window.__ModuleLoader__.load({
+@@ -1494,7 +2216,7 @@ window.__ModuleLoader__.load({
                  ? h('button', { className: 'kb-btn', onClick: () => onNav({ kind: 'doc', rel: it.pages[0] }) }, tt('qViewOutput')) : null,
                it.sessionId && (it.status === 'running' || it.status === 'done' || it.status === 'failed')
                  ? h('button', { className: 'kb-btn', onClick: () => openKbSession(it.sessionId, onHint) }, tt('openSession')) : null,
@@ -990,7 +1216,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
                  ? h('button', { className: 'kb-btn', onClick: () => onAction('retry', { id: it.id }) }, tt('retry')) : null,
                it.status === 'queued' ? h('button', { className: 'kb-btn', onClick: () => onAction('cancel', { id: it.id }) }, tt('cancel')) : null,
              ),
-@@ -1560,7 +2063,7 @@ window.__ModuleLoader__.load({
+@@ -1560,7 +2282,7 @@ window.__ModuleLoader__.load({
      let kbRootCache = null // { root, at }
      async function fetchKbRoot() {
        if (kbRootCache && Date.now() - kbRootCache.at < 60000) return kbRootCache.root
@@ -999,7 +1225,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
        if (root) kbRootCache = { root, at: Date.now() }
        return root
      }
-@@ -1839,10 +2342,8 @@ window.__ModuleLoader__.load({
+@@ -1839,10 +2561,8 @@ window.__ModuleLoader__.load({
        }
        const waitObserver = new MutationObserver(tryPlace)
        waitObserver.observe(document.body, { childList: true, subtree: true })
@@ -1010,7 +1236,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
          waitObserver.disconnect()
          try { if (root) root.unmount() } catch {}
          try { if (container) container.remove() } catch {}
-@@ -1885,14 +2386,6 @@ window.__ModuleLoader__.load({
+@@ -1885,14 +2605,6 @@ window.__ModuleLoader__.load({
        }
        applyLabel()
        entry.addEventListener('click', () => { if (kbOpen) kbOpen() })
@@ -1025,7 +1251,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
        // 语言切换时刷新 DOM 入口文案：apply 里 ctx.locale.subscribe(notifyLocale) → localeListeners 回调 applyLabel
        localeListeners.add(applyLabel)
        let root
-@@ -1911,10 +2404,8 @@ window.__ModuleLoader__.load({
+@@ -1911,10 +2623,8 @@ window.__ModuleLoader__.load({
        }
        const waitObserver = new MutationObserver(() => tryPlace())
        waitObserver.observe(document.body, { childList: true, subtree: true })
@@ -1036,7 +1262,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
          waitObserver.disconnect()
          rootObserver.disconnect()
          localeListeners.delete(applyLabel)
-@@ -2071,27 +2562,62 @@ window.__ModuleLoader__.load({
+@@ -2071,27 +2781,62 @@ window.__ModuleLoader__.load({
        const [query, setQuery] = React.useState('')
        const [error, setError] = React.useState(null)
        const [toast, setToast] = React.useState(null)
@@ -1108,7 +1334,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
  
        const queueAction = async (op, body) => {
          try {
-@@ -2111,12 +2637,12 @@ window.__ModuleLoader__.load({
+@@ -2111,12 +2856,12 @@ window.__ModuleLoader__.load({
          setError(null)
          fetch(`${API}/status?kb=${encodeURIComponent(kbId)}`)
            .then(readJson)
@@ -1123,7 +1349,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
        }, [open, kbId])
        React.useEffect(() => { activeKbId = kbId }, [kbId])
  
-@@ -2132,7 +2658,8 @@ window.__ModuleLoader__.load({
+@@ -2132,7 +2877,8 @@ window.__ModuleLoader__.load({
  
        const showHint = (msg) => {
          setToast(msg)
@@ -1133,7 +1359,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
        }
  
        const atRel = (rel) => {
-@@ -2170,23 +2697,16 @@ window.__ModuleLoader__.load({
+@@ -2170,23 +2916,16 @@ window.__ModuleLoader__.load({
        }
  
        // 页面反馈:记录进本库 wiki/meta/feedback.md;勾选自动处理时由后台会话执行,执行器缺席降级为写入输入框
@@ -1163,7 +1389,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
        }
  
        const upload = async (dir, files) => {
-@@ -2216,7 +2736,7 @@ window.__ModuleLoader__.load({
+@@ -2216,7 +2955,7 @@ window.__ModuleLoader__.load({
          try {
            await readJson(await fetch(`${API}/kb/delete`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: k.id }) }))
            fetchKbs(true).then((l) => setKbs(l || []))
@@ -1172,7 +1398,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
            setReloadTick((tk) => tk + 1)
            showHint(tt('toastDelDone', { name: k.name }))
          } catch (e) { showHint(tt('toastDelFail') + ((e && e.message) || e)) }
-@@ -2280,9 +2800,9 @@ window.__ModuleLoader__.load({
+@@ -2280,9 +3019,9 @@ window.__ModuleLoader__.load({
          if (n.kind === 'search') setQuery(n.q)
        }
  
@@ -1184,7 +1410,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
            showHint(tt('deletedHint'))
            setReloadTick((tk) => tk + 1)
            setNav({ kind: 'doc', rel: 'index.md' })
-@@ -2324,6 +2844,8 @@ window.__ModuleLoader__.load({
+@@ -2324,6 +3063,8 @@ window.__ModuleLoader__.load({
              }),
              h('button', { className: 'kb-btn', title: tt('askAiTitle'), onClick: askAi }, tt('askAiBtn')),
              h('span', { className: 'kb-root', title: status && status.root }, status && status.root ? status.root : ''),
@@ -1193,7 +1419,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
              queueBtn,
              h('label', { className: 'kb-btn primary', style: { cursor: 'pointer' }, title: tt('uploadTitle') },
                tt('uploadBtn'),
-@@ -2332,7 +2854,7 @@ window.__ModuleLoader__.load({
+@@ -2332,7 +3073,7 @@ window.__ModuleLoader__.load({
                  onChange: (e) => { const fs = Array.from(e.target.files || []); e.target.value = ''; if (fs.length) upload(uploadTargetDir(), fs) },
                }),
              ),
@@ -1202,7 +1428,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
              h('button', { className: 'kb-btn', onClick: () => setOpen(false) }, tt('close')),
            ),
            h('div', { className: 'kb-body' },
-@@ -2340,26 +2862,25 @@ window.__ModuleLoader__.load({
+@@ -2340,26 +3081,27 @@ window.__ModuleLoader__.load({
                h('div', { className: 'kb-kbrow' },
                  h('select', {
                    className: 'kb-kbsel', value: kbs ? kbId : '', title: tt('switchKb'), 'aria-label': tt('switchKbAria'),
@@ -1216,6 +1442,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
 -                h('button', { className: 'kb-kbbtn', title: tt('newKbTitle'), onClick: () => setAdding({ name: '', root: '', kind: 'material', distillEnabled: true }) }, '＋'),
 -                curKb && curKb.id !== 'main' ? h('button', { className: 'kb-kbbtn danger', title: tt('delKbTitle', { name: curKb.name }), onClick: () => delKb(curKb) }, '✕') : null,
                ),
++              curKb && kbId.startsWith('repo-') && h('button', { className: 'kb-item', 'data-cur': nav.kind === 'github', onClick: () => onNav({ kind: 'github' }) }, tt('githubEvents')),
                quick('index.md', tt('quickIndex'), '📖'),
                quick('log.md', tt('quickLog'), '🧾'),
                quick('schema.md', tt('quickSchema'), '📐'),
@@ -1229,12 +1456,13 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
              h('div', { className: 'kb-main' },
                error && h('div', { className: 'kb-err' }, error),
 -              !error && nav.kind === 'doc' && h(DocView, { rel: nav.rel, root: status && status.root, kb: kbId, onNav, onAt: atRel, onUpload: upload, reloadTick, uploadTick, onFeedback: submitFeedback, onEditSchema: nav.rel === 'schema.md' ? () => onNav({ kind: 'schema-edit' }) : null, onEdit: (rel) => onNav({ kind: 'doc-edit', rel }), onDelete: delDoc }),
++              !error && nav.kind === 'github' && h(GitHubEvents, { key: kbId, kb: kbId, onHint: showHint, reloadTick }),
 +              !error && nav.kind === 'conflicts' && h(ProjectConflicts, { key: kbId, kb: kbId, exclusive: status && status.exclusiveWiki, onHint: showHint, onChanged: refresh }),
 +              !error && nav.kind === 'doc' && h(DocView, { key: kbId, rel: nav.rel, root: status && status.root, kb: kbId, onNav, onAt: atRel, onUpload: upload, reloadTick, uploadTick, onFeedback: submitFeedback, onEditSchema: nav.rel === 'schema.md' ? () => onNav({ kind: 'schema-edit' }) : null, onEdit: (rel) => onNav({ kind: 'doc-edit', rel }), onDelete: delDoc }),
                !error && nav.kind === 'history' && h(HistoryView, { rel: nav.rel, kb: kbId, onNav, onHint: showHint, onRestored: () => setReloadTick((tk) => tk + 1) }),
                !error && nav.kind === 'schema-edit' && h(SchemaEditor, {
                  kb: kbId, kbName: curKb && curKb.name, onHint: showHint,
-@@ -2374,8 +2895,8 @@ window.__ModuleLoader__.load({
+@@ -2374,8 +3116,8 @@ window.__ModuleLoader__.load({
  
                !error && nav.kind === 'trash' && h(TrashView, {
                  kb: kbId, onNav, onHint: showHint, onChanged: () => setReloadTick((tk) => tk + 1),
@@ -1245,7 +1473,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
              ),
            ),
          ),
-@@ -2429,7 +2950,7 @@ window.__ModuleLoader__.load({
+@@ -2429,7 +3171,7 @@ window.__ModuleLoader__.load({
                // 语言切换由 locale 服务回调 notifyLocale：自增 localeVersion（驱动 useT/useSyncExternalStore 重渲染）
                // + 通知 localeListeners（DOM 入口 applyLabel 等）。必须以方法调用 ctx.locale.subscribe(fn) 触发，
                // 裸赋值 localeSubscribe = ctx.locale.subscribe 会丢 this、回调时 this.listeners 抛 TypeError（0.7.7 回归）。
@@ -1254,7 +1482,7 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
                // 立即通知一次：让已挂载的 DOM 入口和 CSS 变量用 bound（而非兜底词典）刷新
                notifyLocale()
              }
-@@ -2456,20 +2977,6 @@ window.__ModuleLoader__.load({
+@@ -2456,20 +3198,6 @@ window.__ModuleLoader__.load({
            }
          } catch (e) { console.error('[dsh-kb] sidebar entry:', e) }
  
@@ -1276,10 +1504,10 @@ index c311100018c4e917d0330c642d4a0468aaed58c5..0729f9bed18cbeffe92bd4596384351f
          try {
            composerScope = null
 diff --git a/client/index.js b/client/index.js
-index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616f24955c8 100644
+index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..c7a9f892246e2fb599cf96425a1fc1458b8a41bc 100644
 --- a/client/index.js
 +++ b/client/index.js
-@@ -27,8 +27,90 @@ const API = (() => {
+@@ -27,8 +27,126 @@ const API = (() => {
  })()
  
  const NS = 'dshKb'
@@ -1297,6 +1525,42 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
 +
  
  const ZH = {
++  githubEvents: 'GitHub 事件',
++  ghLegacy: '旧版轮询 · 此项目未启用 Webhook 事件管理',
++  ghWebhook: 'Webhook · 已移交仅表示事件已交给后台处理，知识收录结果请查看任务评测报告。',
++  ghEmpty: '本机没有投递记录，请在 GitHub 查看投递情况',
++  ghNone: '已加载的记录中没有匹配项',
++  ghFilter: '筛选已加载的状态',
++  ghAll: '全部状态',
++  gh_pending: '待处理',
++  gh_processing: '处理中',
++  gh_retry_wait: '等待重试',
++  gh_dead: '已隔离',
++  gh_applied: '已移交',
++  gh_ignored: '已忽略',
++  ghReceived: '最近接收',
++  ghSuccess: '最近移交',
++  ghOldest: '最早积压',
++  ghManual: '最近人工核对',
++  ghError: '最近错误',
++  ghTask: '任务 {id}',
++  ghMissing: '未找到关联任务',
++  ghAttempts: '尝试 {n} 次 · 重放 {r} 次',
++  ghRetry: '下次重试',
++  ghReplay: '重放',
++  ghReconcile: '定向核对',
++  ghConfirmReplay: '确认重放',
++  ghConfirmReconcile: '确认核对',
++  ghWarning: '仅重新排队该投递。已有任务、PR 和评测记录会保留。',
++  ghTarget: '核对对象',
++  ghNumber: '编号',
++  ghReason: '操作原因',
++  ghQueued: '操作已入队',
++  ghInvalid: '无法确认响应，请重试',
++  gh_issues: 'Issue',
++  gh_pull_request: '拉取请求',
++  gh_check_suite: '检查套件 ID',
++  gh_push: '已配置分支',
 +  evaluationInvestigation: '证据调查',
 +  evaluationInconclusive: '证据不足，待补充',
 +  evaluationFailed: '评测服务失败',
@@ -1370,7 +1634,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
    // 通用
    loading: '加载中…',
    searching: '搜索中…',
-@@ -86,7 +168,7 @@ const ZH = {
+@@ -86,7 +204,7 @@ const ZH = {
    editDocTitle: '编辑这篇正文（保存即写盘，自动进版本历史）',
    editDocBtn: '✏️ 编辑',
    docEditHintBold: '直接改 Markdown 正文。',
@@ -1379,7 +1643,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
    docSavedHint: '✓ 已保存',
    docSaveFail: '保存失败：',
    docDirtyConfirm: '有未保存的改动，确定放弃？',
-@@ -142,7 +224,7 @@ const ZH = {
+@@ -142,7 +260,7 @@ const ZH = {
    schemaSavedHint: '约定已保存 · 自动蒸馏与 agent 的下次加工即按新约定执行 ✅',
    schemaSaveFail: '保存失败：',
    schemaResetFail: '获取默认模板失败：',
@@ -1388,7 +1652,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
    schemaHintBold: '这份约定只作用于当前知识库',
    schemaNotExist: ' schema.md 当前不存在（曾被删除），保存后将按编辑框内容创建。',
    // 历史视图
-@@ -208,7 +290,7 @@ const ZH = {
+@@ -208,7 +326,7 @@ const ZH = {
    toastAskAiInserted: '已在新任务页填入问题,发送即让 agent 带检索回答 🤖',
    toastAskAiCopied: '无法自动插入,问题已复制到剪贴板,请在输入框粘贴',
    toastAskAiFail: '插入失败,请手动把问题粘贴到输入框',
@@ -1397,10 +1661,46 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
    toastFeedbackAuto: '已交给 agent 后台处理 🤖 修完自动标 [done]（进度见蒸馏队列面板）',
    toastFeedbackExecutorDownInserted: '执行器不可用,处理指令已写入输入框,发送即执行 ⚠️',
    toastFeedbackExecutorDownCopied: '执行器不可用,指令已复制到剪贴板,请粘贴发送',
-@@ -263,6 +345,76 @@ const ZH = {
+@@ -263,6 +381,112 @@ const ZH = {
  }
  
  const EN = {
++  githubEvents: 'GitHub events',
++  ghLegacy: 'Legacy polling · Webhook management is unavailable for this project.',
++  ghWebhook: 'Webhook · Handoff starts background processing. Check task evaluation reports for knowledge acceptance.',
++  ghEmpty: 'No local deliveries. Check delivery history on GitHub.',
++  ghNone: 'No matches in loaded events.',
++  ghFilter: 'Filter loaded events by state',
++  ghAll: 'All states',
++  gh_pending: 'Pending',
++  gh_processing: 'Processing',
++  gh_retry_wait: 'Retrying',
++  gh_dead: 'Quarantined',
++  gh_applied: 'Handed off',
++  gh_ignored: 'Ignored',
++  ghReceived: 'Last received',
++  ghSuccess: 'Last handoff',
++  ghOldest: 'Oldest pending',
++  ghManual: 'Last reconciliation',
++  ghError: 'Last error',
++  ghTask: 'Task {id}',
++  ghMissing: 'Linked task unavailable',
++  ghAttempts: 'Attempts {n} · Replays {r}',
++  ghRetry: 'Next retry',
++  ghReplay: 'Replay',
++  ghReconcile: 'Reconcile',
++  ghConfirmReplay: 'Confirm replay',
++  ghConfirmReconcile: 'Confirm reconciliation',
++  ghWarning: 'Only this delivery will be requeued. Existing tasks, pull requests and evaluations are preserved.',
++  ghTarget: 'Target',
++  ghNumber: 'Number',
++  ghReason: 'Reason',
++  ghQueued: 'Operation queued',
++  ghInvalid: 'Could not confirm the response. Try again.',
++  gh_issues: 'Issue',
++  gh_pull_request: 'Pull request',
++  gh_check_suite: 'Check suite ID',
++  gh_push: 'Configured branch',
 +  evaluationInvestigation: 'Evidence investigation',
 +  evaluationInconclusive: 'More evidence required',
 +  evaluationFailed: 'Evaluation service failed',
@@ -1474,7 +1774,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
    loading: 'Loading…',
    searching: 'Searching…',
    cancel: 'Cancel',
-@@ -314,7 +466,7 @@ const EN = {
+@@ -314,7 +538,7 @@ const EN = {
    editDocTitle: 'Edit this page (saves to disk; a revision snapshot is kept)',
    editDocBtn: '✏️ Edit',
    docEditHintBold: 'Edit the Markdown source directly. ',
@@ -1483,7 +1783,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
    docSavedHint: '✓ Saved',
    docSaveFail: 'Save failed: ',
    docDirtyConfirm: 'You have unsaved changes. Discard them?',
-@@ -368,7 +520,7 @@ const EN = {
+@@ -368,7 +592,7 @@ const EN = {
    schemaSavedHint: 'Rules saved · auto-distill and the agent\'s next run will use them ✅',
    schemaSaveFail: 'Save failed: ',
    schemaResetFail: 'Failed to load default template: ',
@@ -1492,7 +1792,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
    schemaHintBold: 'These rules only apply to the current knowledge base',
    schemaNotExist: ' schema.md does not exist yet (was deleted); saving creates it from the editor.',
    historyPath: '🕐 Revision history of {rel} ({n})',
-@@ -429,7 +581,7 @@ const EN = {
+@@ -429,7 +653,7 @@ const EN = {
    toastAskAiInserted: 'Question filled into the new-task page — send to let the agent answer with retrieval 🤖',
    toastAskAiCopied: 'Could not insert automatically — question copied to clipboard; paste into the composer',
    toastAskAiFail: 'Insert failed — paste the question into the composer manually',
@@ -1501,7 +1801,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
    toastFeedbackAuto: 'Handed to a background agent 🤖 marks [done] when fixed (progress in the distill queue panel)',
    toastFeedbackExecutorDownInserted: 'Executor unavailable — instruction written into the composer; send to run ⚠️',
    toastFeedbackExecutorDownCopied: 'Executor unavailable — instruction copied to clipboard; paste and send',
-@@ -528,7 +680,7 @@ let uiWorkspaceSvc = null
+@@ -528,7 +752,7 @@ let uiWorkspaceSvc = null
  let composerScope = null
  /** kb composer 槽随宿主视图渲染出的当前会话 id——「问 AI」用来确认视图已切到目标会话。 */
  let kbLiveSessionId
@@ -1510,7 +1810,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
  let kbsCache = null
  async function fetchKbs(force) {
    if (!force && kbsCache && Date.now() - kbsCache.at < 30000) return kbsCache.kbs
-@@ -562,7 +714,7 @@ html[data-dsh-kb-active] [class*="centerCol"] > *:not([data-dsh-kb-view]),
+@@ -562,7 +786,7 @@ html[data-dsh-kb-active] [class*="centerCol"] > *:not([data-dsh-kb-view]),
  html[data-dsh-kb-active] .dshDesktopConversationSurface > *:not([data-dsh-kb-view]){display:none !important}
  html[data-dsh-kb-active] .dsh-kb-view{display:flex;flex-direction:column;height:100%;overflow:hidden}
  html[data-dsh-kb-active] .dsh-kb-view > .kb-trigger{display:none}
@@ -1519,7 +1819,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
  .kb-head{display:flex;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid var(--dsw-alias-border-l2);flex:none;background:var(--dsw-alias-bg-layer-2)}
  .kb-title{font-size:15px;font-weight:600;margin:0;display:flex;align-items:center;gap:8px;flex:none;white-space:nowrap}
  .kb-root{font-size:11px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));font-family:var(--ds-font-family-code,ui-monospace,monospace);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
-@@ -592,11 +744,29 @@ html[data-dsh-kb-active] .dsh-kb-view > .kb-trigger{display:none}
+@@ -592,11 +816,29 @@ html[data-dsh-kb-active] .dsh-kb-view > .kb-trigger{display:none}
  .kb-item .at{flex:none;border:0;background:transparent;color:var(--dsw-alias-brand-primary);cursor:pointer;font-size:11px;padding:0 2px;opacity:0}
  .kb-item:hover .at{opacity:1}
  .kb-main{flex:1;min-width:0;overflow:auto;padding:20px 26px}
@@ -1549,7 +1849,22 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
  .kb-docpath{font-size:11px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));font-family:var(--ds-font-family-code,ui-monospace,monospace);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
  /* markdown 渲染 */
  .kb-md{font-size:13.5px;line-height:1.85;max-width:860px}
-@@ -758,7 +928,7 @@ function renderInline(text, nav) {
+@@ -645,6 +887,14 @@ input.kb-file{display:none}
+ .kb-q-model{font-size:12px;color:var(--dsw-alias-label-secondary);margin:0 0 12px}
+ .kb-q-model-hint{color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));margin-left:4px}
+ .kb-q-row{display:flex;align-items:flex-start;gap:10px;padding:9px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;margin:0 0 8px}
++.kb-gh{font-size:13px;line-height:1.6;overflow-wrap:anywhere}
++.kb-gh .kb-q-banner,.kb-gh .kb-btn{margin-top:6px}
++.kb-gh .kb-q-head .kb-btn{margin-top:0}
++.kb-gh .kb-q-model{margin:4px 0}
++.kb-gh .kb-btn{max-width:100%;overflow-wrap:anywhere}
++.kb-gh .kb-kbsel{flex:1 1 140px;max-width:220px}
++.kb-gh-form{display:grid;gap:6px;grid-template-columns:minmax(0,1fr)}
++.kb-gh-form .kb-search{order:0;min-width:0;width:100%;box-sizing:border-box}
+ .kb-q-main{flex:1;min-width:0}
+ .kb-q-name{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .kb-q-rel{font-size:11px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary));font-family:var(--ds-font-family-code,ui-monospace,monospace);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@@ -758,7 +1008,7 @@ function renderInline(text, nav) {
        const target = m[3].trim()
        nodes.push(h('a', {
          className: 'kb-md-wikilink', key: key++, title: t('wikilinkTitle', { t: target }),
@@ -1558,7 +1873,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
        }, target))
      } else if (m[5] !== undefined) {
        nodes.push(h('img', { className: 'kb-md-img', key: key++, src: apiFile(normRel(m[6])), alt: m[5], loading: 'lazy' }))
-@@ -874,29 +1044,323 @@ function HitLine(props) {
+@@ -874,29 +1124,462 @@ function HitLine(props) {
  }
  
  /** 懒加载目录树（一个根节点段，如 wiki / raw）。 */
@@ -1768,6 +2083,145 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
 +    h('button', { className: 'kb-btn', 'aria-expanded': expanded, onClick: () => setExpanded((value) => !value) }, tt('evaluationTaskReports')),
 +    expanded && h(EvaluationTaskReportsBody, { key: JSON.stringify([kb, taskId]), kb, taskId }))
 +}
++function DeliveryTask({ kb, taskId }) {
++  const h = React.createElement
++  const tt = useT()
++  const [open, setOpen] = React.useState(false)
++  const [task, setTask] = React.useState(null)
++  React.useEffect(() => {
++    if (!open) return
++    const controller = new AbortController()
++    fetch(API + '/queue?kb=' + encodeURIComponent(kb) + '&taskId=' + encodeURIComponent(taskId), { signal: controller.signal })
++      .then(readJson).then(data => {
++        const item = data.items.find(row => row.kbId === kb && row.taskId === taskId)
++        if (!controller.signal.aborted) setTask(item || { failure: tt('ghMissing') })
++      }).catch(e => { if (!controller.signal.aborted) setTask({ failure: e.message }) })
++    return () => controller.abort()
++  }, [open, kb, taskId])
++  return h('div', null,
++    h('button', { className: 'kb-btn', 'aria-expanded': open, onClick: () => { setTask(null); setOpen(!open) } }, tt('ghTask', { id: taskId })),
++    open && (!task ? tt('loading') : task.failure ? h('span', { role: 'alert' }, task.failure)
++      : h(React.Fragment, null, h('p', null, task.name, ' · ', task.note || task.status, task.error && ' · ' + task.error), h(EvaluationTaskReports, { kb, taskId }))))
++}
++
++function deliveryTarget(item) {
++  return item.event + '.' + item.action + ' ' + (item.number ? '#' + item.number : item.ref || item.branch || '')
++}
++
++function DeliveryAction({ kb, item, cancel, queued }) {
++  const h = React.createElement
++  const tt = useT()
++  const [event, setEvent] = React.useState('issues')
++  const [number, setNumber] = React.useState('')
++  const [reason, setReason] = React.useState('')
++  const [busy, setBusy] = React.useState(false)
++  const [error, setError] = React.useState('')
++  const operation = React.useRef(null)
++  const request = React.useRef(null)
++  React.useEffect(() => () => request.current?.abort(), [])
++  const numbered = !item && event !== 'push'
++  const valid = reason.trim() && (!numbered || (/^[1-9]\d*$/.test(number) && Number.isSafeInteger(Number(number))))
++  const submit = async e => {
++    e.preventDefault()
++    if (!valid || request.current) return
++    const controller = new AbortController()
++    request.current = controller
++    setBusy(true)
++    setError('')
++    const url = API + '/github/' + (item ? 'events/replay' : 'reconcile') + '?kb=' + encodeURIComponent(kb)
++    const target = item ? { id: item.id, attempts: item.attempts } : { event, number: numbered ? Number(number) : undefined }
++    const body = { ...target, reason: reason.trim() }
++    try {
++      body.key = editorOperation(operation, url, JSON.stringify(body))
++      const result = await readJson(await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: controller.signal }))
++      if (!result.ok) throw Error(tt('ghInvalid'))
++      if (!controller.signal.aborted) queued()
++    } catch (e) {
++      if (!controller.signal.aborted) { setError(e.message); setBusy(false); request.current = null }
++    }
++  }
++  return h('form', { className: 'kb-gh-form kb-q-banner', onSubmit: submit },
++    item ? h('div', null, deliveryTarget(item), ' · ', item.delivery, ' · ', tt('ghWarning')) :
++      h('select', { className: 'kb-kbsel', 'aria-label': tt('ghTarget'), disabled: busy, value: event,
++        onChange: e => { setEvent(e.target.value); setNumber('') } },
++        ['issues', 'pull_request', 'check_suite', 'push'].map(key => h('option', { key, value: key }, tt('gh_' + key)))),
++    numbered && h('input', { className: 'kb-search', inputMode: 'numeric', name: 'number', 'aria-label': tt('ghNumber'), placeholder: tt('ghNumber'), value: number, disabled: busy, onChange: e => setNumber(e.target.value) }),
++    h('input', { className: 'kb-search', name: 'reason', 'aria-label': tt('ghReason'), placeholder: tt('ghReason'), maxLength: 240, value: reason, disabled: busy, onChange: e => setReason(e.target.value) }),
++    error && h('div', { className: 'kb-err', role: 'alert' }, error),
++    h('div', { className: 'kb-q-stats' },
++      h('button', { className: 'kb-btn primary', type: 'submit', disabled: !valid || busy }, tt(busy ? 'loading' : item ? 'ghConfirmReplay' : 'ghConfirmReconcile')),
++      h('button', { className: 'kb-btn', type: 'button', disabled: busy, onClick: cancel }, tt('cancel'))))
++}
++
++function GitHubEvents({ kb, onHint, reloadTick }) {
++  const h = React.createElement
++  const tt = useT()
++  const [data, setData] = React.useState(null)
++  const [loading, setLoading] = React.useState(true)
++  const [error, setError] = React.useState('')
++  const [action, setAction] = React.useState(null)
++  const [filter, setFilter] = React.useState('')
++  const request = React.useRef(null)
++  const load = async cursor => {
++    request.current?.abort()
++    const controller = new AbortController()
++    request.current = controller
++    setLoading(true)
++    setError('')
++    try {
++      const url = API + '/github/events?kb=' + encodeURIComponent(kb) + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '')
++      const page = await readJson(await fetch(url, { signal: controller.signal }))
++      if (controller.signal.aborted) return
++      if (!page.ok || (page.mode === 'webhook' && !page.status) || !Array.isArray(page.items) || page.items.some(row => 'repo-' + row.repoId !== kb)) throw Error(tt('ghInvalid'))
++      setData(old => cursor ? { ...page, items: old.items.concat(page.items) } : page)
++    } catch (e) {
++      if (!controller.signal.aborted) setError(e.message)
++    } finally {
++      if (!controller.signal.aborted) setLoading(false)
++    }
++  }
++  React.useEffect(() => {
++    if (!action) load()
++    return () => request.current?.abort()
++  }, [kb, reloadTick, action])
++  const notice = error ? h('div', { className: 'kb-err', role: 'alert' }, error, ' ',
++    h('button', { className: 'kb-btn', onClick: () => load() }, tt('retry'))) : loading && h('div', { className: 'kb-spin', role: 'status' }, tt('loading'))
++  if (!data) return notice
++  const webhook = data.mode === 'webhook'
++  const status = data.status
++  if (!webhook && !status) return h('section', null, h('p', { className: 'kb-title' }, tt('githubEvents')), h('p', { className: 'kb-q-model' }, tt('ghLegacy')), notice)
++  const states = ['pending', 'processing', 'retry_wait', 'dead', 'applied', 'ignored']
++  const rows = data.items.filter(row => !filter || row.state === filter)
++  const form = action && h(DeliveryAction, { kb, item: action.item, cancel: () => setAction(null),
++    queued: () => { onHint(tt('ghQueued')); setAction(null) } })
++  return h('section', { className: 'kb-gh' },
++    h('div', { className: 'kb-q-head' },
++      h('span', { className: 'kb-title' }, tt('githubEvents')),
++      h('select', { className: 'kb-kbsel', disabled: !!action, value: filter, 'aria-label': tt('ghFilter'), onChange: e => setFilter(e.target.value) },
++        h('option', { value: '' }, tt('ghAll')), states.map(key => h('option', { key, value: key }, tt('gh_' + key)))),
++      webhook && h('button', { className: 'kb-btn', disabled: !!action || loading, onClick: () => setAction({}) }, tt('ghReconcile'))),
++    action && !action.item && form,
++    h('div', { className: 'kb-q-model' }, tt(webhook ? 'ghWebhook' : 'ghLegacy')),
++    h('div', { className: 'kb-q-stats' }, states.map(key => h('span', { className: 'kb-chip', key }, tt('gh_' + key), ' ', status[key === 'retry_wait' ? 'retryWait' : key]))),
++    h('div', { className: 'kb-q-banner' },
++      [['ghReceived', status.lastReceivedAt], ['ghSuccess', status.lastSuccessAt], ['ghOldest', status.oldestPendingAt], ['ghManual', status.lastManualAt]]
++        .map(([label, value]) => tt(label) + ' ' + (fmtTime(value) || '—')).join(' · '),
++      status.lastErrorCode && h('div', null, tt('ghError'), ' ', status.lastErrorCode),
++      status.taskId && !rows.some(row => row.taskId === status.taskId) && h(DeliveryTask, { key: status.taskId, kb, taskId: status.taskId })),
++    notice,
++    !rows.length && !loading && h('div', { className: 'kb-empty' }, tt(filter ? 'ghNone' : 'ghEmpty')),
++    rows.map(row => h('article', { key: row.id, className: 'kb-q-row' },
++      h('div', { className: 'kb-q-main' },
++        h('span', { className: 'kb-chip' }, tt('gh_' + row.state)), ' ', deliveryTarget(row),
++        h('div', { className: 'kb-q-model' }, row.delivery, ' · ', fmtTime(row.receivedAt), row.sha && ' · ' + row.sha),
++        h('div', null, tt('ghAttempts', { n: row.attempts, r: row.replayCount }), row.errorCode && ' · ' + row.errorCode,
++          row.nextAt && row.state === 'retry_wait' ? ' · ' + tt('ghRetry') + ' ' + fmtTime(row.nextAt) : null),
++        row.taskId && h(DeliveryTask, { key: row.taskId, kb, taskId: row.taskId }),
++        webhook && row.state === 'dead' && (action?.item === row ? form :
++          h('button', { className: 'kb-btn', disabled: !!action || loading, onClick: () => setAction({ item: row }) }, tt('ghReplay')))))),
++    data.nextCursor && h('button', { className: 'kb-btn', disabled: !!action || loading, onClick: () => load(data.nextCursor) }, tt('loadMore')))
++}
++
 +function ProjectConflicts({ kb, exclusive, onHint, onChanged }) {
 +  const [state, setState] = React.useState({ items: [] })
 +  const [candidate, setCandidate] = React.useState(null)
@@ -1886,7 +2340,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
        .catch(() => setKids((k) => ({ ...k, [rel]: [] })))
    }
  
-@@ -929,6 +1393,7 @@ function TreeSection(props) {
+@@ -929,6 +1612,7 @@ function TreeSection(props) {
          ))
        }
      }
@@ -1894,7 +2348,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
      return rows
    }
  
-@@ -955,7 +1420,7 @@ function RecentUpdates(props) {
+@@ -955,7 +1639,7 @@ function RecentUpdates(props) {
  
    React.useEffect(() => {
      let alive = true
@@ -1903,7 +2357,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
        .then(readJson)
        .then((d) => {
          if (!alive) return
-@@ -1003,12 +1468,12 @@ function DocView(props) {
+@@ -1003,12 +1687,12 @@ function DocView(props) {
    React.useEffect(() => {
      let alive = true
      setState({ status: 'loading' })
@@ -1918,7 +2372,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
  
    if (state.status === 'loading') return h('div', { className: 'kb-spin' }, tt('loading'))
    if (state.status === 'error') return h('div', { className: 'kb-err' }, tt('readFail') + state.message)
-@@ -1023,7 +1488,7 @@ function DocView(props) {
+@@ -1023,7 +1707,7 @@ function DocView(props) {
    const openDel = async () => {
      setDel({ refs: null })
      try {
@@ -1927,7 +2381,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
        const hits = (d.hits || []).map((x) => x.rel || x.path || '').filter((x) => x && x !== rel)
        setDel({ refs: Array.from(new Set(hits)) })
      } catch (e) { setDel({ refs: [] }) }
-@@ -1046,6 +1511,8 @@ function DocView(props) {
+@@ -1046,6 +1730,8 @@ function DocView(props) {
  
    return h('div', null,
      meta.length ? h('div', { className: 'kb-meta' }, meta) : null,
@@ -1936,7 +2390,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
      h('div', { className: 'kb-docbar' },
        h('span', { className: 'kb-docpath', title: rel }, rel + (doc.size != null ? ' · ' + fmtSize(doc.size) : '') + (doc.mtime ? ' · ' + fmtTime(doc.mtime) : '')),
        h('button', { className: 'kb-btn', onClick: () => onAt(rel) }, tt('docAtAgent')),
-@@ -1053,7 +1520,7 @@ function DocView(props) {
+@@ -1053,7 +1739,7 @@ function DocView(props) {
        inWiki && isMd && props.onEdit ? h('button', { className: 'kb-btn', title: tt('editDocTitle'), onClick: () => props.onEdit(rel) }, tt('editDocBtn')) : null,
        (inWiki || inRaw) && props.onDelete ? h('button', { className: 'kb-btn danger', title: tt('delDocTitle'), onClick: openDel }, tt('delDocBtn')) : null,
        inWiki && isMd ? h('button', { className: 'kb-btn', title: tt('historyTitle'), onClick: () => onNav({ kind: 'history', rel }) }, tt('historyBtn')) : null,
@@ -1945,7 +2399,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
        doc.kind !== 'binary' ? h('a', { className: 'kb-btn', style: { textDecoration: 'none' }, href: apiFile(rel, true), title: tt('downloadTitle') }, tt('downloadBtn')) : null,
        doc.kind === 'binary' ? h('a', { className: 'kb-btn', style: { textDecoration: 'none' }, href: apiFile(rel, true) }, tt('downloadBinary')) : null,
        inRaw ? h('label', { className: 'kb-btn', style: { cursor: 'pointer' }, title: tt('uploadToTitle', { dir: dirOf || 'raw' }) },
-@@ -1072,7 +1539,7 @@ function DocView(props) {
+@@ -1072,7 +1758,7 @@ function DocView(props) {
                del.refs.length > 8 ? h('span', null, '… 共 ' + del.refs.length + ' 处命中') : null),
          h('div', { className: 'kb-modal-acts' },
            h('button', { className: 'kb-btn', onClick: () => setDel(null) }, tt('cancel')),
@@ -1954,7 +2408,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
          ),
        ),
      ),
-@@ -1091,7 +1558,7 @@ function DocView(props) {
+@@ -1091,7 +1777,7 @@ function DocView(props) {
          ),
          h('div', { className: 'kb-modal-acts' },
            h('button', { className: 'kb-btn', onClick: () => setFb(null) }, tt('cancel')),
@@ -1963,7 +2417,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
          ),
        ),
      ),
-@@ -1111,34 +1578,49 @@ function SchemaEditor(props) {
+@@ -1111,34 +1797,49 @@ function SchemaEditor(props) {
    const tt = useT()
    const { kb, kbName, onDone, onHint, onSaved } = props
    const [state, setState] = React.useState({ status: 'loading' })
@@ -2023,7 +2477,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
      } catch (e) { onHint(tt('schemaResetFail') + ((e && e.message) || e)) }
    }
  
-@@ -1147,21 +1629,21 @@ function SchemaEditor(props) {
+@@ -1147,21 +1848,21 @@ function SchemaEditor(props) {
    return h('div', { className: 'kb-schema' },
      h('div', { className: 'kb-docbar' },
        h('span', { className: 'kb-docpath' }, tt('schemaPath', { name: kbName || tt('schemaMainLib') })),
@@ -2050,7 +2504,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
          }
        },
      }),
-@@ -1177,29 +1659,43 @@ function DocEditor(props) {
+@@ -1177,29 +1878,43 @@ function DocEditor(props) {
    const tt = useT()
    const { rel, kb, onDone, onHint, onSaved } = props
    const [state, setState] = React.useState({ status: 'loading' })
@@ -2103,7 +2557,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
    }
  
    if (state.status === 'loading') return h('div', { className: 'kb-spin' }, tt('loading'))
-@@ -1207,17 +1703,17 @@ function DocEditor(props) {
+@@ -1207,17 +1922,17 @@ function DocEditor(props) {
    return h('div', { className: 'kb-schema' },
      h('div', { className: 'kb-docbar' },
        h('span', { className: 'kb-docpath', title: rel }, rel),
@@ -2125,7 +2579,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
          }
        },
      }),
-@@ -1235,9 +1731,9 @@ function TrashView(props) {
+@@ -1235,9 +1950,9 @@ function TrashView(props) {
  
    const load = React.useCallback(() => {
      setState((s) => ({ ...s, status: 'loading' }))
@@ -2137,7 +2591,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
        .catch((e) => setState({ status: 'error', message: String((e && e.message) || e) }))
    }, [kb])
    React.useEffect(() => { load() }, [load])
-@@ -1245,8 +1741,8 @@ function TrashView(props) {
+@@ -1245,8 +1960,8 @@ function TrashView(props) {
    const act = async (kind, it) => {
      if (kind === 'purge' && !window.confirm(tt('trashPurgeConfirm', { name: it.rel }))) return
      try {
@@ -2148,7 +2602,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
        }))
        onHint(kind === 'restore' ? tt('trashRestoredHint', { rel: it.rel }) : tt('trashPurgedHint', { rel: it.rel }))
        if (onChanged) onChanged()
-@@ -1257,7 +1753,7 @@ function TrashView(props) {
+@@ -1257,7 +1972,7 @@ function TrashView(props) {
    const purgeAll = async () => {
      if (!window.confirm(tt('trashPurgeAllConfirm', { n: state.items.length }))) return
      try {
@@ -2157,7 +2611,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
          method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
        }))
        onHint(tt('trashPurgedAllHint', { n: state.items.length }))
-@@ -1275,6 +1771,7 @@ function TrashView(props) {
+@@ -1275,6 +1990,7 @@ function TrashView(props) {
        h('button', { className: 'kb-btn', onClick: load }, tt('refresh')),
        state.items.length ? h('button', { className: 'kb-btn danger', onClick: purgeAll }, tt('trashPurgeAllBtn')) : null,
      ),
@@ -2165,7 +2619,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
      state.items.length === 0 ? h('div', { className: 'kb-empty' }, tt('trashEmpty')) : null,
      state.items.map((it) => h('div', { key: it.entry, className: 'kb-docbar' },
        h('span', { className: 'kb-docpath', title: it.entry }, it.rel),
-@@ -1296,16 +1793,16 @@ function HistoryView(props) {
+@@ -1296,16 +2012,16 @@ function HistoryView(props) {
  
    const load = React.useCallback(() => {
      setState({ status: 'loading' })
@@ -2185,7 +2639,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
        setViewing({ ts, text: d.text })
      } catch (e) { onHint(tt('historyReadFail') + ((e && e.message) || e)) }
    }
-@@ -1313,9 +1810,9 @@ function HistoryView(props) {
+@@ -1313,9 +2029,9 @@ function HistoryView(props) {
    const restore = async (ts) => {
      if (!window.confirm(tt('historyRestoreConfirm', { rel, ts: ts.slice(0, 15) }))) return
      try {
@@ -2197,7 +2651,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
        }))
        onHint(tt('historyRestoredHint'))
        onRestored()
-@@ -1336,6 +1833,7 @@ function HistoryView(props) {
+@@ -1336,6 +2052,7 @@ function HistoryView(props) {
        h('button', { className: 'kb-btn', onClick: () => onNav({ kind: 'doc', rel }) }, tt('historyBack')),
        h('button', { className: 'kb-btn', onClick: load }, tt('refresh')),
      ),
@@ -2205,7 +2659,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
      state.items.length === 0 ? h('div', { className: 'kb-empty' }, tt('historyEmpty')) : null,
      viewing ? h('div', null,
        h('div', { className: 'kb-docbar' },
-@@ -1367,21 +1865,22 @@ function SearchView(props) {
+@@ -1367,21 +2084,22 @@ function SearchView(props) {
    React.useEffect(() => {
      let alive = true
      setState({ status: 'loading' })
@@ -2231,7 +2685,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
      hits.map((hit, i) => h('div', { className: 'kb-hit', key: i },
        h('button', { className: 'kb-hit-file', onClick: () => onNav({ kind: 'doc', rel: hit.rel }) }, '📄', hit.rel),
        h('button', { className: 'kb-item', style: { width: 'auto', display: 'inline-flex', marginLeft: 8, padding: '0 6px', fontSize: 11 }, onClick: () => onAt(hit.rel) }, '@'),
-@@ -1463,19 +1962,23 @@ function QueueView(props) {
+@@ -1463,19 +2181,23 @@ function QueueView(props) {
      ) : null,
      data.enabled === false && h('div', { className: 'kb-q-banner' },
        tt('qDisabledBanner')),
@@ -2258,7 +2712,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
        ),
        h('div', { className: 'kb-q-side' },
          h('span', { className: 'kb-q-time' }, it.finishedAt || it.startedAt ? fmtTime(Date.parse(it.finishedAt || it.startedAt)) : ''),
-@@ -1484,7 +1987,7 @@ function QueueView(props) {
+@@ -1484,7 +2206,7 @@ function QueueView(props) {
              ? h('button', { className: 'kb-btn', onClick: () => onNav({ kind: 'doc', rel: it.pages[0] }) }, tt('qViewOutput')) : null,
            it.sessionId && (it.status === 'running' || it.status === 'done' || it.status === 'failed')
              ? h('button', { className: 'kb-btn', onClick: () => openKbSession(it.sessionId, onHint) }, tt('openSession')) : null,
@@ -2267,7 +2721,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
              ? h('button', { className: 'kb-btn', onClick: () => onAction('retry', { id: it.id }) }, tt('retry')) : null,
            it.status === 'queued' ? h('button', { className: 'kb-btn', onClick: () => onAction('cancel', { id: it.id }) }, tt('cancel')) : null,
          ),
-@@ -1550,7 +2053,7 @@ function insertComposerText(composerScope, sessionId, input, text) {
+@@ -1550,7 +2272,7 @@ function insertComposerText(composerScope, sessionId, input, text) {
  let kbRootCache = null // { root, at }
  async function fetchKbRoot() {
    if (kbRootCache && Date.now() - kbRootCache.at < 60000) return kbRootCache.root
@@ -2276,7 +2730,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
    if (root) kbRootCache = { root, at: Date.now() }
    return root
  }
-@@ -1829,10 +2332,8 @@ function mountKbView(RDClient) {
+@@ -1829,10 +2551,8 @@ function mountKbView(RDClient) {
    }
    const waitObserver = new MutationObserver(tryPlace)
    waitObserver.observe(document.body, { childList: true, subtree: true })
@@ -2287,7 +2741,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
      waitObserver.disconnect()
      try { if (root) root.unmount() } catch {}
      try { if (container) container.remove() } catch {}
-@@ -1875,14 +2376,6 @@ html[data-dsh-kb-active] .dsh-kb-entry{background:var(--dsw-active,rgba(128,128,
+@@ -1875,14 +2595,6 @@ html[data-dsh-kb-active] .dsh-kb-entry{background:var(--dsw-active,rgba(128,128,
    }
    applyLabel()
    entry.addEventListener('click', () => { if (kbOpen) kbOpen() })
@@ -2302,7 +2756,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
    // 语言切换时刷新 DOM 入口文案：apply 里 ctx.locale.subscribe(notifyLocale) → localeListeners 回调 applyLabel
    localeListeners.add(applyLabel)
    let root
-@@ -1901,10 +2394,8 @@ html[data-dsh-kb-active] .dsh-kb-entry{background:var(--dsw-active,rgba(128,128,
+@@ -1901,10 +2613,8 @@ html[data-dsh-kb-active] .dsh-kb-entry{background:var(--dsw-active,rgba(128,128,
    }
    const waitObserver = new MutationObserver(() => tryPlace())
    waitObserver.observe(document.body, { childList: true, subtree: true })
@@ -2313,7 +2767,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
      waitObserver.disconnect()
      rootObserver.disconnect()
      localeListeners.delete(applyLabel)
-@@ -2061,27 +2552,62 @@ function KbPage() {
+@@ -2061,27 +2771,62 @@ function KbPage() {
    const [query, setQuery] = React.useState('')
    const [error, setError] = React.useState(null)
    const [toast, setToast] = React.useState(null)
@@ -2385,7 +2839,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
  
    const queueAction = async (op, body) => {
      try {
-@@ -2101,12 +2627,12 @@ function KbPage() {
+@@ -2101,12 +2846,12 @@ function KbPage() {
      setError(null)
      fetch(`${API}/status?kb=${encodeURIComponent(kbId)}`)
        .then(readJson)
@@ -2400,7 +2854,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
    }, [open, kbId])
    React.useEffect(() => { activeKbId = kbId }, [kbId])
  
-@@ -2122,7 +2648,8 @@ function KbPage() {
+@@ -2122,7 +2867,8 @@ function KbPage() {
  
    const showHint = (msg) => {
      setToast(msg)
@@ -2410,7 +2864,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
    }
  
    const atRel = (rel) => {
-@@ -2160,23 +2687,16 @@ function KbPage() {
+@@ -2160,23 +2906,16 @@ function KbPage() {
    }
  
    // 页面反馈:记录进本库 wiki/meta/feedback.md;勾选自动处理时由后台会话执行,执行器缺席降级为写入输入框
@@ -2440,7 +2894,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
    }
  
    const upload = async (dir, files) => {
-@@ -2206,7 +2726,7 @@ function KbPage() {
+@@ -2206,7 +2945,7 @@ function KbPage() {
      try {
        await readJson(await fetch(`${API}/kb/delete`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: k.id }) }))
        fetchKbs(true).then((l) => setKbs(l || []))
@@ -2449,7 +2903,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
        setReloadTick((tk) => tk + 1)
        showHint(tt('toastDelDone', { name: k.name }))
      } catch (e) { showHint(tt('toastDelFail') + ((e && e.message) || e)) }
-@@ -2270,9 +2790,9 @@ function KbPage() {
+@@ -2270,9 +3009,9 @@ function KbPage() {
      if (n.kind === 'search') setQuery(n.q)
    }
  
@@ -2461,7 +2915,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
        showHint(tt('deletedHint'))
        setReloadTick((tk) => tk + 1)
        setNav({ kind: 'doc', rel: 'index.md' })
-@@ -2314,6 +2834,8 @@ function KbPage() {
+@@ -2314,6 +3053,8 @@ function KbPage() {
          }),
          h('button', { className: 'kb-btn', title: tt('askAiTitle'), onClick: askAi }, tt('askAiBtn')),
          h('span', { className: 'kb-root', title: status && status.root }, status && status.root ? status.root : ''),
@@ -2470,7 +2924,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
          queueBtn,
          h('label', { className: 'kb-btn primary', style: { cursor: 'pointer' }, title: tt('uploadTitle') },
            tt('uploadBtn'),
-@@ -2322,7 +2844,7 @@ function KbPage() {
+@@ -2322,7 +3063,7 @@ function KbPage() {
              onChange: (e) => { const fs = Array.from(e.target.files || []); e.target.value = ''; if (fs.length) upload(uploadTargetDir(), fs) },
            }),
          ),
@@ -2479,7 +2933,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
          h('button', { className: 'kb-btn', onClick: () => setOpen(false) }, tt('close')),
        ),
        h('div', { className: 'kb-body' },
-@@ -2330,26 +2852,25 @@ function KbPage() {
+@@ -2330,26 +3071,27 @@ function KbPage() {
            h('div', { className: 'kb-kbrow' },
              h('select', {
                className: 'kb-kbsel', value: kbs ? kbId : '', title: tt('switchKb'), 'aria-label': tt('switchKbAria'),
@@ -2493,6 +2947,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
 -            h('button', { className: 'kb-kbbtn', title: tt('newKbTitle'), onClick: () => setAdding({ name: '', root: '', kind: 'material', distillEnabled: true }) }, '＋'),
 -            curKb && curKb.id !== 'main' ? h('button', { className: 'kb-kbbtn danger', title: tt('delKbTitle', { name: curKb.name }), onClick: () => delKb(curKb) }, '✕') : null,
            ),
++          curKb && kbId.startsWith('repo-') && h('button', { className: 'kb-item', 'data-cur': nav.kind === 'github', onClick: () => onNav({ kind: 'github' }) }, tt('githubEvents')),
            quick('index.md', tt('quickIndex'), '📖'),
            quick('log.md', tt('quickLog'), '🧾'),
            quick('schema.md', tt('quickSchema'), '📐'),
@@ -2506,12 +2961,13 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
          h('div', { className: 'kb-main' },
            error && h('div', { className: 'kb-err' }, error),
 -          !error && nav.kind === 'doc' && h(DocView, { rel: nav.rel, root: status && status.root, kb: kbId, onNav, onAt: atRel, onUpload: upload, reloadTick, uploadTick, onFeedback: submitFeedback, onEditSchema: nav.rel === 'schema.md' ? () => onNav({ kind: 'schema-edit' }) : null, onEdit: (rel) => onNav({ kind: 'doc-edit', rel }), onDelete: delDoc }),
++          !error && nav.kind === 'github' && h(GitHubEvents, { key: kbId, kb: kbId, onHint: showHint, reloadTick }),
 +          !error && nav.kind === 'conflicts' && h(ProjectConflicts, { key: kbId, kb: kbId, exclusive: status && status.exclusiveWiki, onHint: showHint, onChanged: refresh }),
 +          !error && nav.kind === 'doc' && h(DocView, { key: kbId, rel: nav.rel, root: status && status.root, kb: kbId, onNav, onAt: atRel, onUpload: upload, reloadTick, uploadTick, onFeedback: submitFeedback, onEditSchema: nav.rel === 'schema.md' ? () => onNav({ kind: 'schema-edit' }) : null, onEdit: (rel) => onNav({ kind: 'doc-edit', rel }), onDelete: delDoc }),
            !error && nav.kind === 'history' && h(HistoryView, { rel: nav.rel, kb: kbId, onNav, onHint: showHint, onRestored: () => setReloadTick((tk) => tk + 1) }),
            !error && nav.kind === 'schema-edit' && h(SchemaEditor, {
              kb: kbId, kbName: curKb && curKb.name, onHint: showHint,
-@@ -2364,8 +2885,8 @@ function KbPage() {
+@@ -2364,8 +3106,8 @@ function KbPage() {
  
            !error && nav.kind === 'trash' && h(TrashView, {
              kb: kbId, onNav, onHint: showHint, onChanged: () => setReloadTick((tk) => tk + 1),
@@ -2522,7 +2978,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
          ),
        ),
      ),
-@@ -2419,7 +2940,7 @@ module.exports = {
+@@ -2419,7 +3161,7 @@ module.exports = {
            // 语言切换由 locale 服务回调 notifyLocale：自增 localeVersion（驱动 useT/useSyncExternalStore 重渲染）
            // + 通知 localeListeners（DOM 入口 applyLabel 等）。必须以方法调用 ctx.locale.subscribe(fn) 触发，
            // 裸赋值 localeSubscribe = ctx.locale.subscribe 会丢 this、回调时 this.listeners 抛 TypeError（0.7.7 回归）。
@@ -2531,7 +2987,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
            // 立即通知一次：让已挂载的 DOM 入口和 CSS 变量用 bound（而非兜底词典）刷新
            notifyLocale()
          }
-@@ -2446,20 +2967,6 @@ module.exports = {
+@@ -2446,20 +3188,6 @@ module.exports = {
        }
      } catch (e) { console.error('[dsh-kb] sidebar entry:', e) }
  
@@ -2553,7 +3009,7 @@ index 8df82b4f5f604f374c6b7d6aa0e34ef5aa3e4b6f..0e887dcf691c02667d6e08d2eda4b616
      try {
        composerScope = null
 diff --git a/scripts/build-client.mjs b/scripts/build-client.mjs
-index 7020e110859f3c97458af3de6fb2119c15efbabe..a508a037bae999a6345f635e1c2cd208dc194ddf 100644
+index 7020e110859f3c97458af3de6fb2119c15efbabe..af066b39ab327e31693005955cf5f60377864622 100644
 --- a/scripts/build-client.mjs
 +++ b/scripts/build-client.mjs
 @@ -14,7 +14,7 @@ const here = dirname(fileURLToPath(import.meta.url))

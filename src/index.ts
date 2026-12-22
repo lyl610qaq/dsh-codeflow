@@ -26,6 +26,11 @@ import {
   IssueEvent,
 } from './github/issue-source.ts'
 import { IssueWatch } from './github/issue-watch.ts'
+import { GitHubInbox } from './github/inbox.ts'
+import { receiveDelivery } from './github/receive.ts'
+import { runDelivery } from './github/dispatcher.ts'
+import { cutover, restoreIssue } from './github/recovery.ts'
+import { eligibleIssue } from './github/issue-source.ts'
 import { verifyEvent, WebhookAdmission } from './github/webhook.ts'
 import { Wiki } from './wiki/provider.ts'
 import { WikiIndex } from './wiki/vector-index.ts'
@@ -229,38 +234,90 @@ export async function apply(ctx: Context, input: PluginConfig) {
   const wikiRepositories = config.repositories.filter(
     (repo) => repo.knowledgeManifest,
   )
-  const refresh = new WikiRefresh(
-    store,
-    wikiRepositories.map((repo) => repo.repoId),
-    config.wikiDisclosure.snapshotPollMs,
-    {
-      async refresh(repoId, signal) {
-        const repo = wikiRepositories.find((item) => item.repoId === repoId)!
-        const port = commandPort(ctx)
-        const commit = await fetchBase(
-          port,
-          config,
-          repo,
-          'wiki-refresh-' + repoId,
-          () => credential(config.github.credentialRef),
-          signal,
-        )
-        if (
-          new WikiSnapshots(wiki, config.wikiDisclosure).active(repoId)
-            ?.sourceCommit === commit &&
-          !store.get('wiki-projection', repoId, z.boolean())
-        )
-          return false
-        const id = digest(
-          JSON.stringify([
-            'wiki-refresh',
+  const inbox =
+    config.github.triggerMode === 'webhook'
+      ? new GitHubInbox(store, config.github.delivery)
+      : undefined
+  inbox?.recover()
+  async function refreshProject(
+    repoId: string,
+    signal: AbortSignal,
+  ): Promise<string | undefined> {
+    const repo = wikiRepositories.find((item) => item.repoId === repoId)!
+    const port = commandPort(ctx)
+    const commit = await fetchBase(
+      port,
+      config,
+      repo,
+      'wiki-refresh-' + repoId,
+      () => credential(config.github.credentialRef),
+      signal,
+    )
+    signal.throwIfAborted()
+    return wiki.snapshotOperation(repoId, signal, async () => {
+      signal.throwIfAborted()
+      const active = new WikiSnapshots(wiki, config.wikiDisclosure).active(
+        repoId,
+      )
+      const prior = inbox
+        ? store.get(
+            'github-snapshot-targets',
             repoId,
+            z.object({
+              commit: z.string(),
+              id: z.string(),
+              generation: z.number(),
+              manifest: z.string(),
+            }),
+          )
+        : undefined
+      const current =
+        active?.sourceCommit === commit &&
+        !store.get('wiki-projection', repoId, z.boolean())
+      const previous = prior?.id ? store.task(prior.id) : undefined
+      if (
+        prior?.commit === commit &&
+        prior.manifest === repo.knowledgeManifest &&
+        previous &&
+        (previous.state !== 'completed' ||
+          !store.get('wiki-projection', repoId, z.boolean()))
+      )
+        return prior.id
+      const generation = (prior?.generation ?? 0) + 1
+      if (
+        current &&
+        (!inbox || !prior || prior.manifest === repo.knowledgeManifest)
+      ) {
+        if (inbox)
+          store.put('github-snapshot-targets', repoId, {
             commit,
-            repo.knowledgeManifest,
-          ]),
-        )
+            id: '',
+            generation,
+            manifest: repo.knowledgeManifest,
+          })
+        return
+      }
+      const id = digest(
+        JSON.stringify([
+          'wiki-refresh',
+          repoId,
+          commit,
+          repo.knowledgeManifest,
+          ...(inbox ? [generation] : []),
+        ]),
+      )
+      store.transaction(() => {
+        if (inbox)
+          store.put('github-snapshot-targets', repoId, {
+            commit,
+            id,
+            generation,
+            manifest: repo.knowledgeManifest,
+          })
         if (!store.task(id))
-          store.save(
+          store.put(
+            'tasks',
+            id,
             Task.parse({
               id,
               target: repo,
@@ -277,10 +334,24 @@ export async function apply(ctx: Context, input: PluginConfig) {
               revision: 0,
               attempts: 0,
               nextAt: 0,
-              evidence: { wikiRefresh: true, importCommit: commit },
+              evidence: {
+                wikiRefresh: true,
+                importCommit: commit,
+                ...(inbox ? { githubSnapshot: generation } : {}),
+              },
             }),
           )
-        return true
+      })
+      return id
+    })
+  }
+  const refresh = new WikiRefresh(
+    store,
+    wikiRepositories.map((repo) => repo.repoId),
+    config.wikiDisclosure.snapshotPollMs,
+    {
+      async refresh(repoId, signal) {
+        return !!(await refreshProject(repoId, signal))
       },
       report(error) {
         ctx.logger.warn(
@@ -290,7 +361,8 @@ export async function apply(ctx: Context, input: PluginConfig) {
       },
     },
   )
-  const runner = createRunner(
+  let preferEvent = true
+  const runner: ReturnType<typeof createRunner> = createRunner(
     store,
     createStages(ctx, config, store, api, wiki, index, () =>
       credential(config.github.credentialRef),
@@ -299,13 +371,33 @@ export async function apply(ctx: Context, input: PluginConfig) {
       ...config.limits,
       evaluationRetries: config.evaluation.infraRetries,
       mergeMaxBackoffMs: config.github.issueWatch.maxBackoffMs,
+      webhook: !!inbox,
+      mergeAttempts: config.github.delivery.maxAttempts,
     },
     {
-      async runNext(signal) {
+      async runNext(signal): Promise<boolean> {
+        const dispatch = () =>
+          inbox
+            ? runDelivery(
+                inbox,
+                {
+                  config,
+                  store,
+                  sources,
+                  runner,
+                  api,
+                  refresh: refreshProject,
+                },
+                signal,
+              )
+            : Promise.resolve(false)
+        const first = preferEvent
+        preferEvent = !preferEvent
         return (
+          (first && (await dispatch())) ||
           (await wiki.resumeConflicts()) ||
           (await indexJobs.runNext(signal)) ||
-          (await refresh.runNext(signal))
+          (inbox ? !first && (await dispatch()) : await refresh.runNext(signal))
         )
       },
     },
@@ -331,7 +423,7 @@ export async function apply(ctx: Context, input: PluginConfig) {
   }
   for (const repo of config.repositories) {
     const source = sources.get(repo.sourceId)
-    if (!source) continue
+    if (!source || inbox) continue
     const watcher = new IssueWatch({
       api,
       store,
@@ -368,6 +460,64 @@ export async function apply(ctx: Context, input: PluginConfig) {
     config.webhook.maxBody,
   )
   const commandDisposers = new Map<string, (() => void)[]>()
+  async function retryTask(id: string) {
+    const task = store.task(id)
+    if (task?.evidence.quarantined)
+      throw new LylflowError(
+        'FORBIDDEN',
+        'Inspect quarantined checkout before recovery',
+      )
+    if (
+      inbox &&
+      task?.state === 'blocked' &&
+      sources.has(task.target.sourceId) &&
+      ['planning', 'implementing', 'verifying'].includes(task.resumeAt ?? '')
+    ) {
+      const current = await managementOperations.run((signal) =>
+        eligibleIssue(
+          api,
+          task.target,
+          task.input.externalRequirementId,
+          config.webhook.label,
+          AbortSignal.any([
+            signal,
+            AbortSignal.timeout(config.github.issueWatch.requestTimeoutMs),
+          ]),
+          task.input.deliveryKey,
+        ),
+      )
+      if (!current || store.task(id)?.revision !== task.revision)
+        throw new LylflowError(
+          'STALE',
+          'Issue eligibility or task state changed. Reconcile the Issue before retrying.',
+        )
+      if (
+        current.title !== task.input.title ||
+        current.body !== task.input.body
+      ) {
+        store.put('github-issue-history:' + id, String(task.revision), task)
+        store.save(
+          {
+            ...task,
+            input: current,
+            resumeAt: 'planning',
+            evidence: {
+              checkoutRevision: task.revision + 1,
+              issueChanged: true,
+            },
+            revision: task.revision + 1,
+            error: 'Issue changed. Review before restarting planning.',
+          },
+          task.revision,
+        )
+        throw new LylflowError(
+          'STALE',
+          'Issue changed. Review the updated task before restarting planning.',
+        )
+      }
+    }
+    runner.retry(id)
+  }
   function commands(agent: Agent) {
     if (
       !config.operatorSessionIds.includes(agent.id) ||
@@ -379,12 +529,78 @@ export async function apply(ctx: Context, input: PluginConfig) {
         name: 'lylflow',
         description: 'Inspect GitHub Issue watcher status',
         handler: async (raw: string) => {
-          const [command, projectId] = raw.trim().split(/\s+/)
+          const [command, projectId, revision, ...reason] = raw
+            .trim()
+            .split(/\s+/)
+          if (inbox && command === 'cutover' && projectId) {
+            const target = config.repositories.find(
+              (r) => r.projectId === projectId && sources.has(r.sourceId),
+            )
+            if (!target)
+              throw new LylflowError(
+                'PROJECT',
+                'GitHub project is not configured',
+              )
+            const page = await managementOperations.run((signal) =>
+              cutover({
+                target,
+                store,
+                config,
+                api,
+                inbox,
+                actor: agent.id,
+                signal: AbortSignal.any([
+                  signal,
+                  AbortSignal.timeout(
+                    config.github.issueWatch.requestTimeoutMs,
+                  ),
+                ]),
+              }),
+            )
+            runner.wake()
+            return JSON.stringify({ phase: page.phase, pages: page.pages })
+          }
+          if (inbox && command === 'restore-issue' && projectId && revision) {
+            await managementOperations.run((signal) =>
+              restoreIssue({
+                store,
+                config,
+                api,
+                actor: agent.id,
+                id: projectId,
+                revision: Number(revision),
+                reason: reason.join(' '),
+                signal: AbortSignal.any([
+                  signal,
+                  AbortSignal.timeout(
+                    config.github.issueWatch.requestTimeoutMs,
+                  ),
+                ]),
+              }),
+            )
+            runner.wake()
+            return 'Issue queued for replanning'
+          }
           if (command !== 'watch-status' || !projectId)
             throw new LylflowError(
               'PROJECT',
               'Use /lylflow watch-status <projectId>',
             )
+          if (inbox) {
+            const project = config.repositories.find(
+              (r) => r.projectId === projectId && sources.has(r.sourceId),
+            )
+            if (!project)
+              throw new LylflowError(
+                'PROJECT',
+                'GitHub project is not configured',
+              )
+            return JSON.stringify({
+              mode: 'webhook',
+              projectId,
+              ...inbox.status(project.repoId),
+            })
+          }
           const matches = [...watchers.values()]
             .map((watcher) => watcher.status())
             .filter((status) => status.projectId === projectId)
@@ -480,7 +696,7 @@ export async function apply(ctx: Context, input: PluginConfig) {
         name: 'wiki-init-retry',
         description: 'Retry a blocked Wiki initialization',
         handler: async (raw: string) => {
-          runner.retry(raw.trim())
+          await retryTask(raw.trim())
           return 'Retry queued'
         },
       },
@@ -489,7 +705,11 @@ export async function apply(ctx: Context, input: PluginConfig) {
         description: 'Retry a blocked requirement task',
         handler: async (raw: string) => {
           const task = store.task(raw.trim())
-          if (task?.state === 'blocked' && task.resumeAt === 'planning') {
+          if (
+            (!inbox || !sources.has(task?.target.sourceId ?? '')) &&
+            task?.state === 'blocked' &&
+            task.resumeAt === 'planning'
+          ) {
             const reader = intake.readers.get(task.target.sourceId)
             if (!reader)
               throw new LylflowError(
@@ -505,7 +725,7 @@ export async function apply(ctx: Context, input: PluginConfig) {
               task.revision,
             )
           }
-          runner.retry(raw.trim())
+          await retryTask(raw.trim())
           return 'Retry queued'
         },
       },
@@ -548,19 +768,20 @@ export async function apply(ctx: Context, input: PluginConfig) {
       }
     },
     status: runner.status,
-    retry: runner.retry,
+    retry: retryTask,
   })
   cleanups.push(() => disposeIntake())
   {
     const management = createKbApi({
       config,
+      inbox,
       store,
       evaluations,
       wiki,
       catalog,
       initialize,
       wake: runner.wake,
-      retry: runner.retry,
+      retry: retryTask,
       cancel: runner.cancel,
       authorize: createWikiAccess(ctx, config),
     })
@@ -598,12 +819,13 @@ export async function apply(ctx: Context, input: PluginConfig) {
       webhookTasks.add(completion)
       const controller = new AbortController()
       webhookControllers.add(controller)
+      const expires = performance.now() + config.webhook.intakeTimeoutMs
       const deadline = setTimeout(
         () =>
           controller.abort(
             new LylflowError(
               'WEBHOOK_TIMEOUT',
-              'Issue intake deadline exceeded; polling will retry eligible Issues',
+              'Webhook intake deadline exceeded. Check delivery status and redeliver if needed.',
             ),
           ),
         config.webhook.intakeTimeoutMs,
@@ -636,6 +858,38 @@ export async function apply(ctx: Context, input: PluginConfig) {
           return
         }
         release = admission.reserve()
+        if (inbox) {
+          if (closing) throw new LylflowError('CLOSED', 'Plugin is stopping')
+          const keys = [
+            'x-github-delivery',
+            'x-github-event',
+            'x-hub-signature-256',
+            'content-type',
+          ]
+          if (keys.some((k) => (req.headersDistinct[k]?.length ?? 0) > 1)) {
+            res.writeHead(400)
+            res.end()
+            return
+          }
+          const body = await admission.read(req, signal)
+          const secret = await bounded(credential(config.webhook.secretRef))
+          signal.throwIfAborted()
+          const outcome = receiveDelivery(
+            config,
+            inbox,
+            req.headers,
+            body,
+            secret,
+            expires,
+          )
+          const status = performance.now() >= expires ? 503 : outcome
+          res.writeHead(status)
+          res.end()
+          if (outcome === 202) runner.wake()
+          if (status === 409 || status === 429 || status >= 500)
+            ctx.logger.warn('GitHub delivery failed. HTTP ' + status)
+          return
+        }
         const delivery = req.headers['x-github-delivery']
         const eventName = req.headers['x-github-event']
         const signature = req.headers['x-hub-signature-256']
@@ -697,11 +951,14 @@ export async function apply(ctx: Context, input: PluginConfig) {
       } catch (error) {
         ctx.logger.warn('Lylflow webhook rejected', error)
         const status =
-          error instanceof LylflowError && error.code === 'LYLFLOW_SIGNATURE'
-            ? 401
-            : error instanceof LylflowError && error.code === 'LYLFLOW_LIMIT'
-              ? 413
-              : 503
+          error instanceof LylflowError && error.code === 'LYLFLOW_OVERLOAD'
+            ? 429
+            : error instanceof LylflowError &&
+                error.code === 'LYLFLOW_SIGNATURE'
+              ? 401
+              : error instanceof LylflowError && error.code === 'LYLFLOW_LIMIT'
+                ? 413
+                : 503
         if (!res.headersSent) {
           res.writeHead(status)
           res.end()

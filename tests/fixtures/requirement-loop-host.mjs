@@ -100,9 +100,11 @@ async function runFixture(configPath) {
   function git(path, ...args) {
     return execFileSync('git', args, { cwd: path, encoding: 'utf8' }).trim()
   }
+  const remoteCalls = { api: 0, git: 0 }
   const upstream = createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://localhost')
+      if (url.pathname.startsWith('/repos/')) remoteCalls.api++
       const chunks = []
       for await (const chunk of req) chunks.push(chunk)
       const body = chunks.length
@@ -253,8 +255,23 @@ async function runFixture(configPath) {
   settings.github.apiUrl = upstreamUrl
   settings.embedding.url = upstreamUrl + '/embedding'
   const config = ConfigSchema.parse(settings)
+  if (config.github.triggerMode === 'webhook') {
+    const spawn = ctx.subprocess.spawn.bind(ctx.subprocess)
+    ctx.subprocess.spawn = (spec) => {
+      if (spec.argv.some((arg) => ['fetch', 'ls-remote', 'push'].includes(arg)))
+        remoteCalls.git++
+      return spawn(spec)
+    }
+  }
   await applyLylflow(ctx, config)
   const store = ctx.storage.form('lylflow')
+  let observe
+  const pendingIds = store.pendingIds.bind(store)
+  store.pendingIds = (...args) => {
+    const result = pendingIds(...args)
+    observe?.()
+    return result
+  }
   const save = store.save.bind(store)
   store.save = (...args) => {
     save(...args)
@@ -302,7 +319,30 @@ async function runFixture(configPath) {
           [],
           new AbortController().signal,
         )
-      else if (message.kind === 'status') value = store.task(message.taskId)
+      else if (message.kind === 'idle-traffic') {
+        const start = { ...remoteCalls }
+        const until =
+          Date.now() +
+          Math.max(
+            config.github.issueWatch.intervalMs,
+            config.github.issueWatch.rescanIntervalMs,
+            config.wikiDisclosure.snapshotPollMs,
+            config.limits.pollMs,
+          ) *
+            2
+        await new Promise((resolve) => {
+          observe = () => {
+            if (Date.now() < until) return
+            observe = undefined
+            setImmediate(resolve)
+          }
+        })
+        value = {
+          start,
+          api: remoteCalls.api - start.api,
+          git: remoteCalls.git - start.git,
+        }
+      } else if (message.kind === 'status') value = store.task(message.taskId)
       else if (message.kind === 'merge') {
         git(
           settings.repositories[0].localPath,

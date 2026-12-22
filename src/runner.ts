@@ -31,6 +31,8 @@ export function createRunner(
     repairLimit: number
     evaluationRetries?: number
     mergeMaxBackoffMs?: number
+    webhook?: boolean
+    mergeAttempts?: number
   },
   background?: { runNext(signal: AbortSignal): Promise<boolean> },
 ) {
@@ -48,6 +50,42 @@ export function createRunner(
     const signal = AbortSignal.any([controller.signal, taskController.signal])
     let task = store.task(id)!
     try {
+      if (
+        task.state === 'writing_wiki' &&
+        task.evidence.githubSnapshot !== undefined &&
+        store.get(
+          'github-snapshot-targets',
+          task.target.repoId,
+          z.object({ id: z.string() }),
+        )?.id !== id
+      )
+        throw new LylflowError(
+          'SNAPSHOT_SUPERSEDED',
+          'A newer branch target superseded this snapshot',
+        )
+      const hint =
+        limits.webhook && task.state === 'awaiting_merge'
+          ? store.get(
+              'merges',
+              id,
+              z.object({
+                delivery: z.string().default('legacy'),
+                repoId: z.string(),
+                prNumber: z.number(),
+                action: z.string().optional(),
+              }),
+            )
+          : undefined
+      if (limits.webhook && task.state === 'awaiting_merge' && !hint) return
+      if (
+        hint &&
+        (hint.repoId !== task.target.repoId ||
+          hint.prNumber !== task.evidence.prNumber)
+      )
+        throw new LylflowError(
+          'PR_IDENTITY',
+          'Merge event does not match the published PR',
+        )
       if (task.state === 'queued') {
         store.save(
           { ...task, state: 'planning', revision: task.revision + 1 },
@@ -59,6 +97,18 @@ export function createRunner(
       if (!stage) throw new Error('Missing stage: ' + task.state)
       const outcome = await stage(task, signal)
       signal.throwIfAborted()
+      if (hint?.action === 'closed' && outcome.kind === 'waiting') {
+        const latest = store.get(
+          'merges',
+          id,
+          z.object({ delivery: z.string().optional() }),
+        )
+        if (latest?.delivery === hint.delivery)
+          throw new LylflowError(
+            'PR_NOT_VISIBLE',
+            'Closing event received but the PR is still open. Check its current state.',
+          )
+      }
       const base = { ...task, revision: task.revision + 1 }
       if (task.state === 'awaiting_merge') {
         delete base.error
@@ -77,12 +127,14 @@ export function createRunner(
               nextAt: 0,
             },
             task.revision,
+            hint?.delivery,
           )
           break
         case 'waiting':
           store.save(
-            { ...base, nextAt: Date.now() + limits.pollMs },
+            { ...base, nextAt: hint ? 0 : Date.now() + limits.pollMs },
             task.revision,
+            hint?.delivery,
           )
           break
         case 'blocked':
@@ -120,6 +172,21 @@ export function createRunner(
       if (!signal.aborted) {
         if (
           error instanceof LylflowError &&
+          error.code === 'LYLFLOW_SNAPSHOT_SUPERSEDED'
+        ) {
+          store.save(
+            {
+              ...task,
+              state: 'cancelled',
+              revision: task.revision + 1,
+              error: error.message,
+            },
+            task.revision,
+          )
+          return
+        }
+        if (
+          error instanceof LylflowError &&
           error.code === 'LYLFLOW_WIKI_SELECTION_STALE' &&
           store.task(task.id)?.revision !== task.revision
         )
@@ -128,6 +195,7 @@ export function createRunner(
           task.state === 'awaiting_merge' &&
           error instanceof LylflowError &&
           (error.code === 'LYLFLOW_GITHUB_NETWORK' ||
+            error.code === 'LYLFLOW_PR_NOT_VISIBLE' ||
             error instanceof GitHubRateLimit ||
             (error instanceof GitHubFailure && error.status >= 500))
         ) {
@@ -138,6 +206,19 @@ export function createRunner(
               .nonnegative()
               .default(0)
               .parse(task.evidence.mergePollFailures) + 1
+          if (limits.webhook && failures >= (limits.mergeAttempts ?? 1)) {
+            store.save(
+              {
+                ...task,
+                state: 'blocked',
+                resumeAt: 'awaiting_merge',
+                error: error.message,
+                revision: task.revision + 1,
+              },
+              task.revision,
+            )
+            return
+          }
           const delay = Math.min(
             limits.mergeMaxBackoffMs ?? limits.pollMs,
             limits.pollMs * 2 ** (failures - 1),
@@ -203,7 +284,10 @@ export function createRunner(
         const migrationRequired =
           error instanceof LylflowError &&
           error.code === 'LYLFLOW_WIKI_MIGRATION_REQUIRED'
-        const retry = !migrationRequired && task.attempts < limits.repairLimit
+        const retry =
+          !(limits.webhook && task.state === 'awaiting_merge') &&
+          !migrationRequired &&
+          task.attempts < limits.repairLimit
         store.save(
           {
             ...task,
@@ -225,7 +309,11 @@ export function createRunner(
     queueMicrotask(() => {
       scheduled = false
       if (closed) return
-      const ids = store.pendingIds(limits.maxStages + active.size)
+      const ids = store.pendingIds(
+        limits.maxStages + active.size,
+        Date.now(),
+        limits.webhook,
+      )
       if (
         background &&
         !active.has('wiki-background') &&
@@ -270,6 +358,28 @@ export function createRunner(
   return {
     wake,
     status: (id: string) => store.task(id),
+    /** Serialize an Issue change against the current stage without abandoning a remote publication. */
+    async reviseIssue(id: string, update: (task: Task) => void) {
+      if (cancelling.has(id))
+        throw new LylflowError('BUSY', 'Task is being changed')
+      cancelling.add(id)
+      try {
+        const current = store.task(id)
+        if (!current) return
+        if (
+          ['planning', 'implementing', 'verifying', 'publishing'].includes(
+            current.state,
+          )
+        )
+          taskControllers.get(id)?.abort()
+        await active.get(id)
+        controller.signal.throwIfAborted()
+        const latest = store.task(id)
+        if (latest) update(latest)
+      } finally {
+        cancelling.delete(id)
+      }
+    },
     async idle() {
       do {
         await new Promise<void>((resolve) => setImmediate(resolve))
@@ -295,6 +405,14 @@ export function createRunner(
         )
       if (!task || task.state !== 'blocked' || !task.resumeAt)
         throw new Error('Task is not retryable')
+      if (limits.webhook && task.resumeAt === 'awaiting_merge') {
+        store.put('merges', task.id, {
+          delivery: crypto.randomUUID(),
+          repoId: task.target.repoId,
+          prNumber: task.evidence.prNumber,
+        })
+        delete task.evidence.mergePollFailures
+      }
       const {
         evaluationRetry: _evaluationRetry,
         snapshotFailures: _snapshotFailures,

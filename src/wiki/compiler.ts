@@ -302,6 +302,12 @@ export async function compileRepositoryWiki(
       ? {
           previousSnapshotId: build.previousSnapshotId,
           taskId: evaluation.task.id,
+          generation: z
+            .number()
+            .int()
+            .positive()
+            .optional()
+            .parse(evaluation.task.evidence.githubSnapshot),
         }
       : undefined,
   )

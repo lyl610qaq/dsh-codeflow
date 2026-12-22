@@ -31,6 +31,22 @@ test('failed publication retains old complete immutable snapshot and retries saf
     children: [],
   })
   try {
+    store.put('github-snapshot-targets', '44', {
+      generation: 2,
+      id: 'next',
+      commit: 'c'.repeat(40),
+    })
+    await expect(
+      snapshots.publish(
+        '44',
+        'a'.repeat(40),
+        [page],
+        new AbortController().signal,
+        undefined,
+        { taskId: 'stale', previousSnapshotId: null, generation: 1 },
+      ),
+    ).rejects.toThrow(/superseded/)
+    expect(snapshots.active('44')).toBeUndefined()
     const old = await snapshots.publish(
       '44',
       'a'.repeat(40),
